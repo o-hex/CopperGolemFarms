@@ -190,7 +190,11 @@ public final class GolemManager {
         for (UUID id : spatialIndex.getCandidatesAtChunk(worldName, cx, cz)) {
             GolemData g = golemsById.get(id);
             if (g != null && (g.getX() >> 4) == cx && (g.getZ() >> 4) == cz) {
+                UUID prevUuid = g.getEntityUuid();
                 ensureEntitySpawned(g);
+                if (!Objects.equals(prevUuid, g.getEntityUuid())) {
+                    persist(g);
+                }
             }
         }
     }
@@ -346,6 +350,9 @@ public final class GolemManager {
         spatialIndex.index(golem);
         chestManager.registerChestLink(golem);
         plotScanner.scanNow(golem);
+        if (!golem.isSupport() && golem.getInternalBufferCount() > 0 && golem.hasLinkedChest()) {
+            chestManager.flushToChest(golem, System.currentTimeMillis(), false);
+        }
         ensureEntitySpawned(golem);
         persist(golem);
         rescanNeighbors(golem);
@@ -375,7 +382,7 @@ public final class GolemManager {
                 }
             }
         }
-        removeDisplay(golem.getId());
+        removeDisplay(golem);
 
         repository.deleteAsync(golem.getId());
 
@@ -583,6 +590,10 @@ public final class GolemManager {
         return getGolemByEntity(entity).isPresent();
     }
 
+    public void saveDataOnly(GolemData golem) {
+        repository.saveAsync(golem);
+    }
+
     public void persist(GolemData golem) {
         updateDisplay(golem);
         repository.saveAsync(golem);
@@ -747,6 +758,10 @@ public final class GolemManager {
             if (!SchedulerCompat.isOwnedByCurrentRegion(world, bx >> 4, bz >> 4)) continue;
             Block target = world.getBlockAt(bx, by, bz);
             if (target.getType() == expected) {
+                boolean wholeFruit = golem.getCropType() == CropType.MELON || golem.getCropType() == CropType.PUMPKIN;
+                if (wholeFruit && !PlotScanner.hasAttachedStem(world, golem.getCropType(), bx, by, bz)) {
+                    continue;
+                }
                 boolean isAgeableCrop = golem.getCropType().isAgeableCrop() && target.getBlockData() instanceof Ageable;
                 Location targetCenter = target.getLocation().add(0.5, 0.6, 0.5);
                 faceTarget(entity, targetCenter, true);
@@ -786,7 +801,6 @@ public final class GolemManager {
                     }
                     if (isHarvest) {
                         BlockData oldData = target.getBlockData();
-                        boolean wholeFruit = golem.getCropType() == CropType.MELON || golem.getCropType() == CropType.PUMPKIN;
                         Sound breakSound = wholeFruit ? Sound.BLOCK_WOOD_BREAK : Sound.BLOCK_CROP_BREAK;
                         world.playSound(targetCenter, breakSound, 0.45f, 1.1f);
                         world.spawnParticle(Particle.BLOCK, targetCenter, 12, 0.3, 0.25, 0.3, 0.1, oldData);
@@ -997,28 +1011,61 @@ public final class GolemManager {
         UUID displayId = golemToDisplay.get(golem.getId());
         if (displayId == null) return;
         Entity ent = Bukkit.getEntity(displayId);
-        if (ent instanceof TextDisplay td && !td.isDead()) {
-            td.text(TextUtil.buildGolemHologram(messages, golem, storageFull));
+        if (!(ent instanceof TextDisplay td) || td.isDead()) return;
+        Runnable update = () -> {
+            if (!td.isDead()) {
+                td.text(TextUtil.buildGolemHologram(messages, golem, storageFull));
+            }
+        };
+        if (SchedulerCompat.isOwnedByCurrentRegion(td)) {
+            update.run();
+        } else {
+            SchedulerCompat.runAtEntity(plugin, td, update, null);
         }
     }
 
     public void refreshAllDisplays() {
         for (GolemData g : golemsById.values()) {
-            updateDisplay(g);
+            World world = Bukkit.getWorld(g.getWorldName());
+            if (world == null) continue;
+            if (SchedulerCompat.isOwnedByCurrentRegion(world, g.getX() >> 4, g.getZ() >> 4)) {
+                updateDisplay(g);
+            } else {
+                SchedulerCompat.runAtRegion(plugin, world, g.getX() >> 4, g.getZ() >> 4, () -> updateDisplay(g));
+            }
         }
     }
 
-    private void removeDisplay(UUID golemId) {
-        UUID displayId = golemToDisplay.remove(golemId);
+    private void removeDisplay(GolemData golem) {
+        UUID displayId = golemToDisplay.remove(golem.getId());
         if (displayId != null) {
             Entity ent = Bukkit.getEntity(displayId);
             if (ent != null) {
-                if (SchedulerCompat.isOwnedByCurrentRegion(ent)) {
-                    ent.remove();
-                } else {
-                    SchedulerCompat.runAtEntity(plugin, ent, ent::remove, null);
+                removeEntitySafely(ent);
+                return;
+            }
+        }
+        World world = Bukkit.getWorld(golem.getWorldName());
+        if (world == null) return;
+        if (!SchedulerCompat.isOwnedByCurrentRegion(world, golem.getX() >> 4, golem.getZ() >> 4)) {
+            return;
+        }
+        Location displayLoc = new Location(world, golem.getX() + 0.5, golem.getY() + 1.35, golem.getZ() + 0.5);
+        for (Entity nearby : world.getNearbyEntities(displayLoc, 1.5, 2.0, 1.5)) {
+            if (nearby instanceof TextDisplay td) {
+                String tag = td.getPersistentDataContainer().get(keyDisplayGolemId, PersistentDataType.STRING);
+                if (golem.getId().toString().equals(tag)) {
+                    removeEntitySafely(td);
                 }
             }
+        }
+    }
+
+    private void removeEntitySafely(Entity ent) {
+        if (SchedulerCompat.isOwnedByCurrentRegion(ent)) {
+            ent.remove();
+        } else {
+            SchedulerCompat.runAtEntity(plugin, ent, ent::remove, null);
         }
     }
 }

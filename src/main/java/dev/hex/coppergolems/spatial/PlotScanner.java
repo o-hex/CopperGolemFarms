@@ -8,6 +8,9 @@ import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.Directional;
 import org.bukkit.plugin.Plugin;
 
 import java.util.*;
@@ -192,7 +195,8 @@ public final class PlotScanner {
             }
         }
 
-        Material expectedCrop = golem.getCropType().getCropBlock();
+        CropType cropType = golem.getCropType();
+        Material expectedCrop = cropType.getCropBlock();
         int minX = golem.getX() - r;
         int maxX = golem.getX() + r;
         int minZ = golem.getZ() - r;
@@ -243,7 +247,7 @@ public final class PlotScanner {
                     for (int bz = zStart; bz <= zEnd; bz++) {
                         int rz = bz & 15;
                         for (int by = minY; by <= maxY; by++) {
-                            if (chunk.getBlock(rx, by, rz).getType() == expectedCrop) {
+                            if (isValidCropTile(world, chunk, cropType, expectedCrop, bx, by, bz, rx, rz)) {
                                 valid++;
                                 if (overlapCount == 0) {
                                     continue;
@@ -288,6 +292,74 @@ public final class PlotScanner {
                         supportMult
                 )
         );
+    }
+
+    private static final BlockFace[] CARDINAL_FACES = {
+            BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST
+    };
+
+    private static boolean isValidCropTile(
+            World world,
+            Chunk chunk,
+            CropType cropType,
+            Material expectedCrop,
+            int bx,
+            int by,
+            int bz,
+            int rx,
+            int rz
+    ) {
+        if (chunk.getBlock(rx, by, rz).getType() != expectedCrop) {
+            return false;
+        }
+        if (cropType == CropType.BAMBOO || cropType == CropType.SUGAR_CANE || cropType == CropType.CACTUS) {
+            if (by <= world.getMinHeight()) {
+                return false;
+            }
+            Material below = chunk.getBlock(rx, by - 1, rz).getType();
+            return isValidVerticalBase(cropType, below);
+        }
+        if (cropType == CropType.MELON || cropType == CropType.PUMPKIN) {
+            return hasAttachedStem(world, cropType, bx, by, bz);
+        }
+        return true;
+    }
+
+    /**
+     * Bamboo/Sugar Cane/Cactus only count at the base block of each stalk so tall stalks never multiply tiles.
+     */
+    public static boolean isValidVerticalBase(CropType cropType, Material belowMaterial) {
+        if (belowMaterial == cropType.getCropBlock()) {
+            return false;
+        }
+        return cropType != CropType.BAMBOO || belowMaterial != Material.BAMBOO_SAPLING;
+    }
+
+    /**
+     * Melon and Pumpkin blocks only count when an attached stem is directly facing that fruit block.
+     */
+    public static boolean hasAttachedStem(World world, CropType cropType, int bx, int by, int bz) {
+        Material attachedStem = cropType == CropType.MELON
+                ? Material.ATTACHED_MELON_STEM
+                : Material.ATTACHED_PUMPKIN_STEM;
+        for (BlockFace face : CARDINAL_FACES) {
+            int nx = bx + face.getModX();
+            int nz = bz + face.getModZ();
+            if (!SchedulerCompat.isOwnedByCurrentRegion(world, nx >> 4, nz >> 4)) {
+                continue;
+            }
+            Block neighbor = world.getBlockAt(nx, by, nz);
+            if (neighbor.getType() == attachedStem
+                    && neighbor.getBlockData() instanceof Directional dir
+                    && isStemFacingTarget(face, dir.getFacing())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isStemFacingTarget(BlockFace offsetFromFruitToStem, BlockFace stemFacing) {
+        return stemFacing == offsetFromFruitToStem.getOppositeFace();
     }
 
     public void cancelAll() {

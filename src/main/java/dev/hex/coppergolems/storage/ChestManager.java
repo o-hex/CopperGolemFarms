@@ -80,9 +80,8 @@ public final class ChestManager {
         for (CropType crop : CropType.values()) {
             this.rawTemplates.put(crop, new ItemStack(crop.getDropMaterial()));
             this.condensedTemplates.put(crop, buildCondensedCrop(crop));
+            blockCompactorOutput(crop).ifPresent(mat -> this.blockCompactorTemplates.put(crop, new ItemStack(mat)));
         }
-        this.blockCompactorTemplates.put(CropType.WHEAT, new ItemStack(Material.HAY_BLOCK));
-        this.blockCompactorTemplates.put(CropType.BAMBOO, new ItemStack(Material.BAMBOO_BLOCK));
     }
 
     public void updateSettings(int baseBufferSlots, long trickleTicks) {
@@ -401,8 +400,8 @@ public final class ChestManager {
     }
 
     public boolean isStorageFull(GolemData golem) {
-        // Path C >= 5 never stalls because overflow converts into Shards
-        if (golem.getEffectiveC() >= 5) {
+        // Support golems have no storage, and Path C >= 5 converts overflow into Shards
+        if (golem.isSupport() || golem.getEffectiveC() >= 5) {
             return false;
         }
         boolean chestFull = !golem.hasLinkedChest() || isChestFull(golem);

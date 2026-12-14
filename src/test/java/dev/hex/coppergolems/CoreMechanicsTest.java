@@ -250,6 +250,19 @@ class CoreMechanicsTest {
         assertEquals(org.bukkit.Material.HAY_BLOCK, dev.hex.coppergolems.storage.ChestManager.blockCompactorOutput(CropType.WHEAT).orElseThrow());
         assertEquals(org.bukkit.Material.BAMBOO_BLOCK, dev.hex.coppergolems.storage.ChestManager.blockCompactorOutput(CropType.BAMBOO).orElseThrow());
         assertTrue(dev.hex.coppergolems.storage.ChestManager.blockCompactorOutput(CropType.CARROT).isEmpty());
+
+        // Vertical stalk base deduplication (Bamboo/Sugar Cane/Cactus count 1 per stalk, not per height block)
+        assertTrue(dev.hex.coppergolems.spatial.PlotScanner.isValidVerticalBase(CropType.BAMBOO, org.bukkit.Material.GRASS_BLOCK));
+        assertFalse(dev.hex.coppergolems.spatial.PlotScanner.isValidVerticalBase(CropType.BAMBOO, org.bukkit.Material.BAMBOO));
+        assertFalse(dev.hex.coppergolems.spatial.PlotScanner.isValidVerticalBase(CropType.BAMBOO, org.bukkit.Material.BAMBOO_SAPLING));
+        assertTrue(dev.hex.coppergolems.spatial.PlotScanner.isValidVerticalBase(CropType.SUGAR_CANE, org.bukkit.Material.SAND));
+        assertFalse(dev.hex.coppergolems.spatial.PlotScanner.isValidVerticalBase(CropType.SUGAR_CANE, org.bukkit.Material.SUGAR_CANE));
+        assertTrue(dev.hex.coppergolems.spatial.PlotScanner.isValidVerticalBase(CropType.CACTUS, org.bukkit.Material.SAND));
+        assertFalse(dev.hex.coppergolems.spatial.PlotScanner.isValidVerticalBase(CropType.CACTUS, org.bukkit.Material.CACTUS));
+
+        // Stem-to-fruit facing direction validation (1 stem -> 1 attached melon/pumpkin)
+        assertTrue(dev.hex.coppergolems.spatial.PlotScanner.isStemFacingTarget(org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH));
+        assertFalse(dev.hex.coppergolems.spatial.PlotScanner.isStemFacingTarget(org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.EAST));
     }
 
     @Test

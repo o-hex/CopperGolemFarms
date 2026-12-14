@@ -143,7 +143,6 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         chestManager.updateSettings(internalBufferSlots, trickleTicks);
         plotScanner.updateSettings(verticalRadius, debounceMs, readCropBaseRates());
         golemManager.updateSettings(defaultRadius, verticalRadius);
-        golemManager.refreshAllDisplays();
     }
 
     private Map<CropType, Double> readCropBaseRates() {
@@ -163,7 +162,7 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         if (golemManager != null) {
             golemManager.stopVisualLoop();
             for (GolemData g : golemManager.getAllGolems()) {
-                golemManager.persist(g);
+                golemManager.saveDataOnly(g);
             }
         }
         if (repository != null) repository.close();

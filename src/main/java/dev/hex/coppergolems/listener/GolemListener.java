@@ -3,16 +3,21 @@ package dev.hex.coppergolems.listener;
 import dev.hex.coppergolems.entity.GolemManager;
 import dev.hex.coppergolems.gui.GolemGui;
 import dev.hex.coppergolems.item.CustomSeedManager;
+import dev.hex.coppergolems.model.CropType;
 import dev.hex.coppergolems.model.GolemData;
+import dev.hex.coppergolems.spatial.PlotScanner;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.util.MessageManager;
 import dev.hex.coppergolems.util.TextUtil;
+import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.Chest;
 import org.bukkit.block.Container;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.block.data.Ageable;
+import org.bukkit.block.data.Directional;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -22,6 +27,7 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockGrowEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
@@ -181,8 +187,14 @@ public final class GolemListener implements Listener {
         });
         // Roll rare Prime Seed drop on manual player break of a mature/valid crop
         CustomSeedManager.cropFromBlockMaterial(block.getType()).ifPresent(crop -> {
-            boolean mature = !crop.isAgeableCrop()
-                    || (block.getBlockData() instanceof Ageable ageable && ageable.getAge() >= ageable.getMaximumAge());
+            boolean mature;
+            if (crop.isAgeableCrop()) {
+                mature = block.getBlockData() instanceof Ageable ageable && ageable.getAge() >= ageable.getMaximumAge();
+            } else if (crop == CropType.MELON || crop == CropType.PUMPKIN) {
+                mature = PlotScanner.hasAttachedStem(block.getWorld(), crop, block.getX(), block.getY(), block.getZ());
+            } else {
+                mature = true;
+            }
             if (mature && seedManager.rollDrop()) {
                 block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.2, 0.5), seedManager.createSeed(crop, 1));
                 Player p = event.getPlayer();
@@ -192,11 +204,33 @@ public final class GolemListener implements Listener {
         });
 
         golemManager.onBlockChanged(block, false);
+        if ((block.getType() == Material.ATTACHED_MELON_STEM || block.getType() == Material.ATTACHED_PUMPKIN_STEM)
+                && block.getBlockData() instanceof Directional dir) {
+            golemManager.onBlockChanged(block.getRelative(dir.getFacing()), false);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockPlace(BlockPlaceEvent event) {
         golemManager.onBlockChanged(event.getBlock(), true);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockGrow(BlockGrowEvent event) {
+        var oldType = event.getBlock().getType();
+        var newType = event.getNewState().getType();
+        if (oldType == newType) {
+            return;
+        }
+        // Only rescan when a new block type appears (e.g. AIR -> MELON/PUMPKIN or BAMBOO_SAPLING -> BAMBOO),
+        // skipping vertical stalk growth above an already-counted base.
+        if (CustomSeedManager.cropFromBlockMaterial(newType).isPresent()) {
+            Block below = event.getBlock().getRelative(BlockFace.DOWN);
+            if (below.getType() == newType && below.getRelative(BlockFace.DOWN).getType() == newType) {
+                return;
+            }
+            golemManager.onBlockChanged(event.getBlock(), false);
+        }
     }
 
     private Optional<GolemData> findGolemForHolder(InventoryHolder holder) {

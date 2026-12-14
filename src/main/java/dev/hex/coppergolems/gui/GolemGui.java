@@ -171,8 +171,7 @@ public final class GolemGui {
     public void open(Player player, GolemData golem) {
         if (!acquireViewerLock(player, golem)) return;
         Holder holder = new Holder(golem.getId(), Screen.MAIN);
-        String rawCrop = golem.getCropType().name().replace('_', ' ').toLowerCase();
-        String niceCrop = golem.isSupport() ? "Support" : Character.toUpperCase(rawCrop.charAt(0)) + rawCrop.substring(1);
+        String niceCrop = golem.isSupport() ? "Support" : TextUtil.formatCropName(golem.getCropType());
         Component title = guiConfig.get("titles.main", Map.of("crop", niceCrop));
         Inventory inv = Bukkit.createInventory(holder, 54, title);
         holder.setInventory(inv);
