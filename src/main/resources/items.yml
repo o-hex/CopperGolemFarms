@@ -1,0 +1,31 @@
+# Customizable Item Templates for CopperGolemFarms
+# Use `/golem item save <id>` while holding any custom item to save its full 1.21.11 NBT/model here.
+# Edit `name` and `lore` using MiniMessage + dynamic placeholders, then run `/golem item reload`.
+#
+# Built-in IDs & Placeholders:
+#   golem_item  -> {crop}, {tier}, {buffer}
+#   prime_seed  -> {crop}
+#   wrench      -> (no placeholders)
+
+items:
+  golem_item:
+    material: COPPER_BLOCK
+    name: "<#E08E45>Copper Golem <#A89F96>({crop} T{tier})"
+    lore:
+      - "<#A89F96>Place on a <#F3D5B5>{crop} <#A89F96>farm plot"
+      - "<#A89F96>Stored buffer: <#F3D5B5>{buffer}"
+      - "<#8E9297>Shift + Right-Click Golem to pick up"
+
+  prime_seed:
+    material: WHEAT_SEEDS
+    name: "<#F6C177>Prime {crop} Seed"
+    lore:
+      - "<#A89F96>Rare Copper Golem seed"
+      - "<#E06C75>Cannot be planted by hand"
+
+  wrench:
+    material: COPPER_INGOT
+    name: "<#E08E45>Copper Wrench"
+    lore:
+      - "<#A89F96>Right-click a Copper Golem to inspect"
+      - "<#A89F96>its radius and production breakdown"

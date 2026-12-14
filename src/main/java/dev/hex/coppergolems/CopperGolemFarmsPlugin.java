@@ -1,0 +1,115 @@
+package dev.hex.coppergolems;
+
+import dev.hex.coppergolems.command.GolemCommand;
+import dev.hex.coppergolems.economy.GlobalBoostManager;
+import dev.hex.coppergolems.economy.ShardManager;
+import dev.hex.coppergolems.entity.GolemManager;
+import dev.hex.coppergolems.gui.GolemGui;
+import dev.hex.coppergolems.gui.GuiConfig;
+import dev.hex.coppergolems.item.CustomSeedManager;
+import dev.hex.coppergolems.item.ItemTemplateManager;
+import dev.hex.coppergolems.listener.GolemListener;
+import dev.hex.coppergolems.model.CropType;
+import dev.hex.coppergolems.model.GolemData;
+import dev.hex.coppergolems.spatial.PlotScanner;
+import dev.hex.coppergolems.spatial.SpatialIndex;
+import dev.hex.coppergolems.storage.ChestManager;
+import dev.hex.coppergolems.storage.GolemRepository;
+import dev.hex.coppergolems.util.MessageManager;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.io.File;
+import java.sql.SQLException;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+public final class CopperGolemFarmsPlugin extends JavaPlugin {
+    private GolemRepository repository;
+    private PlotScanner plotScanner;
+    private ChestManager chestManager;
+    private GolemManager golemManager;
+    private GolemGui golemGui;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+
+        int defaultRadius = getConfig().getInt("default-radius", 2);
+        int verticalRadius = getConfig().getInt("vertical-radius", 1);
+        long debounceMs = getConfig().getLong("rescan-debounce-ms", 1000L);
+        long trickleTicks = getConfig().getLong("active-chest-trickle-ticks", 20L);
+        int internalBufferSlots = getConfig().getInt("internal-buffer-slots", 6);
+        double primeSeedDropChance = getConfig().getDouble("prime-seed-drop-chance", 0.005);
+
+        Map<CropType, Double> cropBaseRates = new EnumMap<>(CropType.class);
+        for (CropType crop : CropType.values()) {
+            double rate = getConfig().getDouble("crops." + crop.name() + ".base-rate-per-tile", crop.getDefaultBaseRatePerTile());
+            cropBaseRates.put(crop, rate);
+        }
+
+        repository = new GolemRepository(new File(getDataFolder(), "golems.db"));
+        try {
+            repository.init();
+        } catch (SQLException e) {
+            getLogger().severe("Failed to initialize SQLite database: " + e.getMessage());
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        ItemTemplateManager itemTemplates = new ItemTemplateManager(this);
+        itemTemplates.load();
+        MessageManager messages = new MessageManager(this);
+        messages.load();
+        GuiConfig guiConfig = new GuiConfig(this);
+        guiConfig.load();
+
+        ShardManager shardManager = new ShardManager(repository);
+        GlobalBoostManager globalBoostManager = new GlobalBoostManager();
+        Map<UUID, GolemData> golemsById = new HashMap<>();
+        SpatialIndex spatialIndex = new SpatialIndex();
+        plotScanner = new PlotScanner(this, verticalRadius, debounceMs, cropBaseRates, golemsById::values);
+        chestManager = new ChestManager(this, golemsById, internalBufferSlots, trickleTicks, shardManager, globalBoostManager, g -> {
+            if (golemManager != null) {
+                golemManager.persist(g);
+            }
+        });
+        golemManager = new GolemManager(
+                this, repository, spatialIndex, plotScanner, chestManager, itemTemplates, messages, golemsById, defaultRadius, verticalRadius
+        );
+
+        CustomSeedManager seedManager = new CustomSeedManager(this, itemTemplates, primeSeedDropChance);
+        golemGui = new GolemGui(this, golemManager, chestManager, shardManager, messages, guiConfig);
+
+        golemManager.loadAll();
+        golemManager.startVisualLoop();
+        chestManager.start();
+        golemGui.startLiveRefresh();
+
+        getServer().getPluginManager().registerEvents(new GolemListener(golemManager, chestManager, seedManager, golemGui, messages), this);
+
+        GolemCommand cmd = new GolemCommand(this, golemManager, seedManager, shardManager, itemTemplates, messages, guiConfig, globalBoostManager);
+        var pluginCmd = getCommand("golem");
+        if (pluginCmd != null) {
+            pluginCmd.setExecutor(cmd);
+            pluginCmd.setTabCompleter(cmd);
+        }
+
+        getLogger().info("CopperGolemFarms enabled!");
+    }
+
+    @Override
+    public void onDisable() {
+        if (plotScanner != null) plotScanner.cancelAll();
+        if (chestManager != null) chestManager.stop();
+        if (golemGui != null) golemGui.stopLiveRefresh();
+        if (golemManager != null) {
+            golemManager.stopVisualLoop();
+            for (GolemData g : golemManager.getAllGolems()) {
+                golemManager.persist(g);
+            }
+        }
+        if (repository != null) repository.close();
+    }
+}

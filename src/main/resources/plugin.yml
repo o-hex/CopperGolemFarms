@@ -1,0 +1,16 @@
+name: CopperGolemFarms
+version: '0.1.0-SNAPSHOT'
+main: dev.hex.coppergolems.CopperGolemFarmsPlugin
+api-version: '1.21.11'
+description: Lag-free Copper Golem crop farms with spatial optimization and physical chest storage
+authors:
+  - hex
+commands:
+  golem:
+    description: Manage Copper Golem farm bots
+    usage: /golem give <crop> [tier] | /golem info | /golem list
+    permission: coppergolems.admin
+permissions:
+  coppergolems.admin:
+    description: Allows spawning and inspecting Copper Golem bots
+    default: op

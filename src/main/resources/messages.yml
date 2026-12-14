@@ -1,0 +1,42 @@
+# All player-facing messages for CopperGolemFarms (MiniMessage format)
+# Run `/golem reload` after editing to apply changes live.
+
+prefix: "<#E08E45>[CopperGolems] <#F3D5B5>"
+
+golem:
+  placed: "<#7BD389>Placed Copper Golem ({crop} {paths}) | Tiles: {tiles} | Rate: {rate}/s | Chest: {chest}"
+  picked-up: "<#F6C177>Picked up Copper Golem (state preserved)."
+  busy: "<#E06C75>Another player is currently managing this Copper Golem."
+  upgrade-success: "<#7BD389>Unlocked {upgrade}!"
+  upgrade-need-crops: "<#E06C75>Need {cost} {crop} to upgrade {track}."
+  upgrade-need-shards: "<#E06C75>Need {cost} Shards for this breakthrough."
+  oc-locked: "<#E06C75>Max out all available upgrades before Overclocking!"
+  oc-need-shards: "<#E06C75>Need {cost} Shards to gamble Overclock."
+  oc-success: "<#7CC6FE>★ OVERCLOCK SUCCESS! {track} is now +{oc} OC!"
+  oc-fail: "<#E06C75>✖ OVERCLOCK FAILED! Lost {cost} Shards."
+  oc-fail-drop: "<#E06C75>✖ OVERCLOCK FAILED! Lost {cost} Shards and dropped -1 OC on {track}."
+
+seeds:
+  cannot-plant: "<#F6C177>Prime Seeds cannot be planted — keep them for Copper Golems!"
+  rare-drop: "<#F6C177>★ Rare Drop! You found a Prime {crop} Seed!"
+
+commands:
+  reloaded: "<#7BD389>Reloaded config.yml, items.yml, and messages.yml!"
+  given-golem: "<#7BD389>Given Copper Golem ({crop})."
+  given-seed: "<#F6C177>Given {amount} Prime {crop} Seed(s)."
+  shards-balance: "<#C792EA>{player} has {shards} Shards."
+  shards-given: "<#C792EA>Gave {amount} Shards to {player} (balance: {shards})."
+  item-saved: "<#7BD389>Saved held item to items.yml under '{id}'. Run /golem reload after editing."
+
+hologram:
+  harvester:
+    line1: "<#E08E45>Copper Golem <#A89F96>{paths}{oc_tag}"
+    line2: "<#F3D5B5>{crop} <#A89F96>· <#F3D5B5>{tiles} <#A89F96>ᴛɪʟᴇꜱ{overlap_tag}{boost_tag}"
+    line3-normal: "<#F3D5B5>{rate}/s <#A89F96>· {chest_status}{buf_tag}"
+    line3-full: "<#E06C75>Storage Full"
+    chest-linked: "<#E08E45>ʟɪɴᴋᴇᴅ{chest_count_tag}"
+    chest-none: "<#E06C75>ɴᴏ ᴄʜᴇꜱᴛ"
+  support:
+    line1: "<#7CC6FE>Support Golem <#A89F96>{paths}{oc_tag}"
+    line2: "<#F3D5B5>+{aura_pct}% <#A89F96>ᴀᴜʀᴀ · <#F3D5B5>{range}"
+    line3: "<#F3D5B5>{boosted} <#A89F96>ʜᴀʀᴠᴇꜱᴛᴇʀꜱ ʙᴏᴏꜱᴛᴇᴅ"

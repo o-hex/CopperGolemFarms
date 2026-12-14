@@ -1,0 +1,125 @@
+# ==============================================================================
+# CopperGolemFarms — Complete GUI Configuration (MiniMessage format)
+# Run `/golem reload` after editing to apply changes live.
+# ==============================================================================
+
+titles:
+  main: "<#E08E45>Copper Golem · {crop}"
+  buffer: "<#E08E45>Golem Buffer"
+
+buttons:
+  chest-status:
+    name: "<#E08E45>Copper Chest"
+    lore-linked:
+      - "<#A89F96>Status: {status}"
+      - "<#A89F96>Place Copper Chests inside Logistics range to expand"
+    lore-unlinked:
+      - "<#A89F96>Status: <#E06C75>Not Linked"
+      - "<#A89F96>Place Copper Chests inside Logistics range to link"
+
+  production-stats:
+    name: "<#E08E45>Production Stats"
+    lore:
+      - "<#A89F96>Crop: <#F3D5B5>{crop}"
+      - "<#A89F96>Range: <#F3D5B5>{range} ({tiles} tiles)"
+      - "<#A89F96>Overlap Efficiency: {overlap}"
+      - "<#A89F96>Support Boost: {boost}"
+      - "<#A89F96>Output: <#7BD389>{rate_sec}/s ({rate_hr}/hr)"
+      - "<#A89F96>Overclocks: <#F6C177>+{oc}"
+      - ""
+      - "<#F6C177>Click to preview radius (10s)"
+
+  support-stats:
+    name: "<#7CC6FE>Support Aura Stats"
+    lore:
+      - "<#A89F96>Role: <#7CC6FE>Support Aura"
+      - "<#A89F96>Aura Range: <#F3D5B5>{range} blocks"
+      - "<#A89F96>Aura Boost: <#7BD389>+{aura_pct}% speed"
+      - "<#A89F96>Harvesters in Range: <#F3D5B5>{boosted}"
+      - ""
+      - "<#F6C177>Click to preview radius (10s)"
+
+  internal-buffer:
+    name: "<#F3D5B5>Internal Buffer"
+    lore:
+      - "<#A89F96>Stored: {stored} / {max} items"
+      - ""
+      - "<#F3D5B5>Click to open buffer"
+      - "<#F6C177>Shift-click to Collect All"
+
+  shards:
+    name: "<#C792EA>Shards"
+    lore:
+      - "<#A89F96>Balance: <#C792EA>{shards}"
+      - "<#A89F96>Used for tier breakthroughs & Overclocking"
+
+  pickup:
+    name: "<#E06C75>Pick Up Golem"
+    lore:
+      - "<#A89F96>Preserves all upgrades, overclocks & buffer"
+
+  back:
+    name: "<#F3D5B5>Back to Upgrades"
+    lore: []
+
+  collect-all:
+    name: "<#7BD389>Collect All Buffer"
+    lore:
+      - "<#A89F96>Stored: {stored} / {max}"
+
+  locked-buffer-slot:
+    name: "<#E06C75>Locked Buffer Slot"
+    lore:
+      - "<#A89F96>Upgrade Logistics to unlock"
+
+labels:
+  owned: "<#7BD389>Owned"
+  locked: "<#E06C75>Locked"
+  click-to-upgrade: "<#7BD389>Click to upgrade"
+  insufficient-resources: "<#E06C75>Insufficient resources"
+  max-tier-reached: "<#F6C177>Max tier reached"
+  crosspath-limit: "<#F6C177>Crosspath limit reached"
+  track-locked: "<#E06C75>Track locked by other upgrades"
+  oc-locked-lore:
+    - "<#A89F96>Max out all available upgrades"
+    - "<#A89F96>to unlock Overclocking"
+  oc-unlocked-lore:
+    - "<#F3D5B5>{desc}"
+    - ""
+    - "<#A89F96>Current OC: <#7CC6FE>+{oc}"
+    - "<#A89F96>Shard Cost: {shards_have} / {shards_cost}"
+    - "<#A89F96>Success Rate: {chance}%"
+    - "<#E06C75>Fail: Lose Shards & -1 OC (base safe)"
+    - ""
+    - "{action}"
+  oc-click-gamble: "<#F6C177>Click to gamble Overclock"
+  oc-not-enough-shards: "<#E06C75>Not enough Shards"
+
+tracks:
+  A:
+    title: "Harvest Speed"
+    tiers:
+      1: { name: "Harvest Speed I", desc: "Harvest speed: 1.35x" }
+      2: { name: "Harvest Speed II", desc: "Harvest speed: 1.70x" }
+      3: { name: "Harvest Speed III", desc: "Harvest speed: 2.30x" }
+      4: { name: "Harvest Speed IV", desc: "Harvest speed: 3.11x" }
+      5: { name: "Harvest Speed V", desc: "Harvest speed: 4.05x" }
+      oc: { name: "Overclock · Harvest Speed", desc: "+35% speed + bonus scaling per OC" }
+  B:
+    title: "Plot Mastery"
+    tiers:
+      1: { name: "Plot Mastery I", desc: "Range: 7x7 (±1 Y) · +12% tile yield" }
+      2: { name: "Plot Mastery II", desc: "Range: 9x9 (±1 Y) · +24% tile yield" }
+      3: { name: "Plot Mastery III", desc: "Range: 11x11 (±1 Y) · +36% tile yield" }
+      4: { name: "Plot Mastery IV", desc: "Range: 13x13 (±2 Y) · +48% tile yield" }
+      5: { name: "Plot Mastery V", desc: "Range: 13x13 (±4 Y) · +60% tile yield" }
+      oc: { name: "Overclock · Plot Mastery", desc: "+12% tile yield per OC" }
+  C:
+    title: "Logistics"
+    tiers:
+      1: { name: "Logistics I", desc: "Buffer: 12 slots · Chests 7x7 (±1 Y)" }
+      2: { name: "Logistics II", desc: "Buffer: 15 slots · Chests 9x9 · Block Compactor (9x)" }
+      3: { name: "Logistics III", desc: "Buffer: 18 slots · Chests 11x11 · Super Compactor (160x)" }
+      4: { name: "Logistics IV", desc: "Buffer: 21 slots · Chests 13x13 (±2 Y)" }
+      5: { name: "Logistics V", desc: "Buffer: 24 slots · Chests 15x15 (±4 Y) · Overflow → Shards" }
+      oc: { name: "Overclock · Logistics", desc: "+3 buffer slots per OC (max 24)" }

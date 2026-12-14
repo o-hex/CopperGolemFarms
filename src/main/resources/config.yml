@@ -1,0 +1,40 @@
+# CopperGolemFarms Phase 1 Configuration
+
+# Default work radius (Chebyshev distance on X/Z; 2 => 5x5 plot)
+default-radius: 2
+vertical-radius: 1
+
+# Debounce delay (milliseconds) before rescanning a plot after block edits
+rescan-debounce-ms: 1000
+
+# Live trickle interval (ticks) for chests currently open by a player (20 ticks = 1s)
+active-chest-trickle-ticks: 20
+
+# Fallback internal buffer slots on the Golem itself (scales up to 24 with Path C)
+internal-buffer-slots: 9
+
+# Rare drop chance (0.005 = 0.5%) for Prime Seeds on manual mature crop break
+prime-seed-drop-chance: 0.005
+
+# Base items produced per second per valid crop tile in the plot
+crops:
+  WHEAT:
+    block: WHEAT
+    drop: WHEAT
+    base-rate-per-tile: 0.08
+  CARROT:
+    block: CARROTS
+    drop: CARROT
+    base-rate-per-tile: 0.12
+  POTATO:
+    block: POTATOES
+    drop: POTATO
+    base-rate-per-tile: 0.12
+  BEETROOT:
+    block: BEETROOTS
+    drop: BEETROOT
+    base-rate-per-tile: 0.08
+  NETHER_WART:
+    block: NETHER_WART
+    drop: NETHER_WART
+    base-rate-per-tile: 0.10
