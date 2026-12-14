@@ -49,6 +49,11 @@ public final class CustomSeedManager {
             case POTATO -> Material.POTATO;
             case BEETROOT -> Material.BEETROOT_SEEDS;
             case NETHER_WART -> Material.NETHER_WART;
+            case BAMBOO -> Material.BAMBOO;
+            case SUGAR_CANE -> Material.SUGAR_CANE;
+            case CACTUS -> Material.CACTUS;
+            case MELON -> Material.MELON_SEEDS;
+            case PUMPKIN -> Material.PUMPKIN_SEEDS;
         };
         String niceCrop = TextUtil.formatCropName(crop);
 

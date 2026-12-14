@@ -95,7 +95,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
             if (args.length < 2) {
-                sender.sendMessage(Component.text("Usage: /golem give <wheat|carrot|potato|beetroot|nether_wart|support>", NamedTextColor.YELLOW));
+                sender.sendMessage(Component.text("Usage: /golem give <wheat|carrot|potato|beetroot|nether_wart|bamboo|sugar_cane|cactus|melon|pumpkin|support>", NamedTextColor.YELLOW));
                 return true;
             }
             if (args[1].equalsIgnoreCase("support")) {

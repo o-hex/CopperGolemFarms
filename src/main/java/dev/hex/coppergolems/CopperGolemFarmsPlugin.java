@@ -11,6 +11,7 @@ import dev.hex.coppergolems.item.ItemTemplateManager;
 import dev.hex.coppergolems.listener.GolemListener;
 import dev.hex.coppergolems.model.CropType;
 import dev.hex.coppergolems.model.GolemData;
+import dev.hex.coppergolems.placeholder.GolemPlaceholderExpansion;
 import dev.hex.coppergolems.spatial.PlotScanner;
 import dev.hex.coppergolems.spatial.SpatialIndex;
 import dev.hex.coppergolems.storage.ChestManager;
@@ -74,7 +75,8 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
                 verticalRadius,
                 debounceMs,
                 cropBaseRates,
-                golemsById::values,
+                spatialIndex,
+                golemsById,
                 g -> {
                     if (chestManager != null) {
                         chestManager.flushToChest(g, System.currentTimeMillis(), false);
@@ -106,6 +108,11 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         if (pluginCmd != null) {
             pluginCmd.setExecutor(cmd);
             pluginCmd.setTabCompleter(cmd);
+        }
+
+        if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            new GolemPlaceholderExpansion(this, golemManager, shardManager, globalBoostManager).register();
+            getLogger().info("Registered PlaceholderAPI expansion (%golem_*%).");
         }
 
         getLogger().info("CopperGolemFarms enabled!");

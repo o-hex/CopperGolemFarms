@@ -71,6 +71,7 @@ public final class GolemGui {
 
     private final Map<UUID, UUID> activeViewers = new HashMap<>();
     private BukkitTask liveRefreshTask;
+    private ItemStack darkGlass;
 
     public GolemGui(
             Plugin plugin,
@@ -220,10 +221,17 @@ public final class GolemGui {
         });
     }
 
+    private ItemStack getDarkGlass() {
+        if (darkGlass == null) {
+            darkGlass = makeItem(Material.GRAY_STAINED_GLASS_PANE, Component.text(" "), List.of(), false);
+        }
+        return darkGlass;
+    }
+
     private void populateMain(Inventory inv, Player player, GolemData golem) {
-        ItemStack darkGlass = makeItem(Material.GRAY_STAINED_GLASS_PANE, Component.text(" "), List.of(), false);
+        ItemStack filler = getDarkGlass();
         for (int i = 0; i < inv.getSize(); i++) {
-            inv.setItem(i, darkGlass);
+            inv.setItem(i, filler);
         }
 
         int plotSide = golem.getRadius() * 2 + 1;
@@ -531,9 +539,9 @@ public final class GolemGui {
     }
 
     private void populateBuffer(Inventory inv, GolemData golem) {
-        ItemStack darkGlass = makeItem(Material.GRAY_STAINED_GLASS_PANE, Component.text(" "), List.of(), false);
+        ItemStack filler = getDarkGlass();
         for (int i = 0; i < inv.getSize(); i++) {
-            inv.setItem(i, darkGlass);
+            inv.setItem(i, filler);
         }
 
         int unlockedSlots = Math.min(FULL_BUF_SLOTS, chestManager.getBufferMaxItems(golem) / 64);

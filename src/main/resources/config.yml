@@ -38,3 +38,23 @@ crops:
     block: NETHER_WART
     drop: NETHER_WART
     base-rate-per-tile: 0.10
+  BAMBOO:
+    block: BAMBOO
+    drop: BAMBOO
+    base-rate-per-tile: 0.14
+  SUGAR_CANE:
+    block: SUGAR_CANE
+    drop: SUGAR_CANE
+    base-rate-per-tile: 0.10
+  CACTUS:
+    block: CACTUS
+    drop: CACTUS
+    base-rate-per-tile: 0.08
+  MELON:
+    block: MELON
+    drop: MELON_SLICE
+    base-rate-per-tile: 0.14
+  PUMPKIN:
+    block: PUMPKIN
+    drop: PUMPKIN
+    base-rate-per-tile: 0.06
