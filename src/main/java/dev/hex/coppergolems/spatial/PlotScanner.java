@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 public final class PlotScanner {
+
     private final Plugin plugin;
     private final int verticalRadius;
     private final long debounceTicks;
@@ -36,66 +37,125 @@ public final class PlotScanner {
         this.allGolemsSupplier = allGolemsSupplier;
     }
 
-    public void scheduleDebouncedScan(GolemData golem, Consumer<GolemData> onScanned) {
-        BukkitTask existing = pendingRescans.remove(golem.getId());
-        if (existing != null) {
-            existing.cancel();
+    public void scheduleDebouncedScan(
+            GolemData golem,
+            Consumer<GolemData> onScanned
+    ) {
+        UUID golemId = golem.getId();
+
+        cancelPendingScan(golemId);
+
+        if (!isRegistered(golem)) {
+            return;
         }
+
         BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            pendingRescans.remove(golem.getId());
+            pendingRescans.remove(golemId);
+
+            if (!isRegistered(golem)) {
+                return;
+            }
+
             scanNow(golem);
-            if (onScanned != null) {
+
+            if (onScanned != null && isRegistered(golem)) {
                 onScanned.accept(golem);
             }
         }, debounceTicks);
-        pendingRescans.put(golem.getId(), task);
+
+        pendingRescans.put(golemId, task);
+    }
+
+    private boolean isRegistered(GolemData golem) {
+        for (GolemData registered : allGolemsSupplier.get()) {
+            if (registered == golem) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
-     * Scans a Golem's bounding box, computing Harvester Overlap Penalty (1 / N^1.25 per shared tile)
-     * and Support Golem Aura stacking.
+     * Scans a Golem's bounding box, computing Harvester Overlap
+     * Penalty (1 / N^1.25 per shared tile) and Support Golem Aura stacking.
      */
     public void scanNow(GolemData golem) {
         Collection<GolemData> allGolems = allGolemsSupplier.get();
 
-        // Support Golems don't harvest crops; they count Harvesters in their aura (scaling vertically with Plot Mastery)
+        // Support Golems don't harvest crops; they count Harvesters
+        // in their aura (scaling vertically with Plot Mastery).
         if (golem.isSupport()) {
             int auraVy = UpgradeTree.cropVerticalRange(golem.getEffectiveB()) + 1;
             int boostedHarvesters = 0;
+
             for (GolemData other : allGolems) {
-                if (!other.isSupport() && golem.containsBlock(other.getWorldName(), other.getX(), other.getY(), other.getZ(), auraVy)) {
+                if (!other.isSupport()
+                        && golem.containsBlock(
+                                other.getWorldName(),
+                                other.getX(),
+                                other.getY(),
+                                other.getZ(),
+                                auraVy
+                        )) {
                     boostedHarvesters++;
                 }
             }
+
             golem.setValidTiles(boostedHarvesters);
             golem.setOverlapEfficiency(1.0);
-            golem.setSupportMultiplier(1.0 + UpgradeTree.supportAuraBonus(golem.getEffectiveA()));
+            golem.setSupportMultiplier(
+                    1.0 + UpgradeTree.supportAuraBonus(golem.getEffectiveA())
+            );
             golem.setCachedRatePerSec(0.0);
             return;
         }
 
         World world = Bukkit.getWorld(golem.getWorldName());
+
         if (world == null) {
             return;
         }
 
-        int cropVy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(golem.getEffectiveB()));
+        int cropVy = Math.max(
+                verticalRadius,
+                UpgradeTree.cropVerticalRange(golem.getEffectiveB())
+        );
 
-        // Collect nearby intersecting Harvesters (for overlap math) and covering Support Golems
+        // Collect nearby intersecting Harvesters (for overlap math)
+        // and covering Support Golems.
         List<GolemData> overlappingHarvesters = new ArrayList<>();
         List<Double> supportBonuses = new ArrayList<>();
+
         for (GolemData other : allGolems) {
-            if (other.getId().equals(golem.getId()) || !other.getWorldName().equals(golem.getWorldName())) {
+            if (other.getId().equals(golem.getId())
+                    || !other.getWorldName().equals(golem.getWorldName())) {
                 continue;
             }
+
             if (other.isSupport()) {
-                int otherAuraVy = UpgradeTree.cropVerticalRange(other.getEffectiveB()) + 1;
-                if (other.containsBlock(golem.getWorldName(), golem.getX(), golem.getY(), golem.getZ(), otherAuraVy)) {
-                    supportBonuses.add(UpgradeTree.supportAuraBonus(other.getEffectiveA()));
+                int otherAuraVy =
+                        UpgradeTree.cropVerticalRange(other.getEffectiveB()) + 1;
+
+                if (other.containsBlock(
+                        golem.getWorldName(),
+                        golem.getX(),
+                        golem.getY(),
+                        golem.getZ(),
+                        otherAuraVy
+                )) {
+                    supportBonuses.add(
+                            UpgradeTree.supportAuraBonus(other.getEffectiveA())
+                    );
                 }
             } else {
                 int maxDist = golem.getRadius() + other.getRadius();
-                int otherVy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(other.getEffectiveB()));
+
+                int otherVy = Math.max(
+                        verticalRadius,
+                        UpgradeTree.cropVerticalRange(other.getEffectiveB())
+                );
+
                 if (Math.abs(other.getX() - golem.getX()) <= maxDist
                         && Math.abs(other.getZ() - golem.getZ()) <= maxDist
                         && Math.abs(other.getY() - golem.getY()) <= cropVy + otherVy) {
@@ -115,38 +175,75 @@ public final class PlotScanner {
                     int bx = golem.getX() + dx;
                     int by = golem.getY() + dy;
                     int bz = golem.getZ() + dz;
+
                     Block block = world.getBlockAt(bx, by, bz);
+
                     if (block.getType() == expectedCrop) {
                         valid++;
                         int sharing = 1;
+
                         for (GolemData other : overlappingHarvesters) {
-                            int otherVy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(other.getEffectiveB()));
-                            if (other.containsBlock(golem.getWorldName(), bx, by, bz, otherVy)) {
+                            int otherVy = Math.max(
+                                    verticalRadius,
+                                    UpgradeTree.cropVerticalRange(other.getEffectiveB())
+                            );
+
+                            if (other.containsBlock(
+                                    golem.getWorldName(),
+                                    bx,
+                                    by,
+                                    bz,
+                                    otherVy
+                            )) {
                                 sharing++;
                             }
                         }
+
                         effectiveTiles += UpgradeTree.overlapTileWeight(sharing);
                     }
                 }
             }
         }
 
-        double supportMult = UpgradeTree.combinedSupportMultiplier(supportBonuses);
-        double overlapEff = valid > 0 ? (effectiveTiles / valid) : 1.0;
-        double baseRate = cropBaseRates.getOrDefault(golem.getCropType(), golem.getCropType().getDefaultBaseRatePerTile());
+        double supportMult =
+                UpgradeTree.combinedSupportMultiplier(supportBonuses);
+
+        double overlapEff =
+                valid > 0 ? effectiveTiles / valid : 1.0;
+
+        double baseRate = cropBaseRates.getOrDefault(
+                golem.getCropType(),
+                golem.getCropType().getDefaultBaseRatePerTile()
+        );
 
         golem.setValidTiles(valid);
         golem.setOverlapEfficiency(overlapEff);
         golem.setSupportMultiplier(supportMult);
-        golem.setCachedRatePerSec(UpgradeTree.computeRatePerSec(
-                effectiveTiles, baseRate, golem.getEffectiveA(), golem.getEffectiveB(), supportMult
-        ));
+
+        golem.setCachedRatePerSec(
+                UpgradeTree.computeRatePerSec(
+                        effectiveTiles,
+                        baseRate,
+                        golem.getEffectiveA(),
+                        golem.getEffectiveB(),
+                        supportMult
+                )
+        );
     }
 
     public void cancelAll() {
         for (BukkitTask task : pendingRescans.values()) {
             task.cancel();
         }
+
         pendingRescans.clear();
+    }
+
+    public void cancelPendingScan(UUID golemId) {
+        BukkitTask task = pendingRescans.remove(golemId);
+
+        if (task != null) {
+            task.cancel();
+        }
     }
 }
