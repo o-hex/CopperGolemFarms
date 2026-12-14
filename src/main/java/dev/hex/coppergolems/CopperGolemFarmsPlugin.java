@@ -31,6 +31,10 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
     private ChestManager chestManager;
     private GolemManager golemManager;
     private GolemGui golemGui;
+    private CustomSeedManager seedManager;
+    private ItemTemplateManager itemTemplates;
+    private MessageManager messages;
+    private GuiConfig guiConfig;
 
     @Override
     public void onEnable() {
@@ -40,14 +44,10 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         int verticalRadius = getConfig().getInt("vertical-radius", 1);
         long debounceMs = getConfig().getLong("rescan-debounce-ms", 1000L);
         long trickleTicks = getConfig().getLong("active-chest-trickle-ticks", 20L);
-        int internalBufferSlots = getConfig().getInt("internal-buffer-slots", 6);
+        int internalBufferSlots = getConfig().getInt("internal-buffer-slots", 9);
         double primeSeedDropChance = getConfig().getDouble("prime-seed-drop-chance", 0.005);
 
-        Map<CropType, Double> cropBaseRates = new EnumMap<>(CropType.class);
-        for (CropType crop : CropType.values()) {
-            double rate = getConfig().getDouble("crops." + crop.name() + ".base-rate-per-tile", crop.getDefaultBaseRatePerTile());
-            cropBaseRates.put(crop, rate);
-        }
+        Map<CropType, Double> cropBaseRates = readCropBaseRates();
 
         repository = new GolemRepository(new File(getDataFolder(), "golems.db"));
         try {
@@ -58,18 +58,29 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
             return;
         }
 
-        ItemTemplateManager itemTemplates = new ItemTemplateManager(this);
+        itemTemplates = new ItemTemplateManager(this);
         itemTemplates.load();
-        MessageManager messages = new MessageManager(this);
+        messages = new MessageManager(this);
         messages.load();
-        GuiConfig guiConfig = new GuiConfig(this);
+        guiConfig = new GuiConfig(this);
         guiConfig.load();
 
         ShardManager shardManager = new ShardManager(repository);
         GlobalBoostManager globalBoostManager = new GlobalBoostManager();
         Map<UUID, GolemData> golemsById = new HashMap<>();
         SpatialIndex spatialIndex = new SpatialIndex();
-        plotScanner = new PlotScanner(this, verticalRadius, debounceMs, cropBaseRates, golemsById::values);
+        plotScanner = new PlotScanner(
+                this,
+                verticalRadius,
+                debounceMs,
+                cropBaseRates,
+                golemsById::values,
+                g -> {
+                    if (chestManager != null) {
+                        chestManager.flushToChest(g, System.currentTimeMillis(), false);
+                    }
+                }
+        );
         chestManager = new ChestManager(this, golemsById, internalBufferSlots, trickleTicks, shardManager, globalBoostManager, g -> {
             if (golemManager != null) {
                 golemManager.persist(g);
@@ -79,8 +90,9 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
                 this, repository, spatialIndex, plotScanner, chestManager, itemTemplates, messages, golemsById, defaultRadius, verticalRadius
         );
 
-        CustomSeedManager seedManager = new CustomSeedManager(this, itemTemplates, primeSeedDropChance);
-        golemGui = new GolemGui(this, golemManager, chestManager, shardManager, messages, guiConfig);
+        seedManager = new CustomSeedManager(this, itemTemplates, primeSeedDropChance);
+        golemGui = new GolemGui(this, golemManager, chestManager, shardManager, seedManager, messages, guiConfig);
+        golemManager.setOnPickupCleanup(golemGui::forceClose);
 
         golemManager.loadAll();
         golemManager.startVisualLoop();
@@ -97,6 +109,34 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         }
 
         getLogger().info("CopperGolemFarms enabled!");
+    }
+
+    public void reloadSettings() {
+        reloadConfig();
+        int defaultRadius = getConfig().getInt("default-radius", 2);
+        int verticalRadius = getConfig().getInt("vertical-radius", 1);
+        long debounceMs = getConfig().getLong("rescan-debounce-ms", 1000L);
+        long trickleTicks = getConfig().getLong("active-chest-trickle-ticks", 20L);
+        int internalBufferSlots = getConfig().getInt("internal-buffer-slots", 9);
+        double primeSeedDropChance = getConfig().getDouble("prime-seed-drop-chance", 0.005);
+
+        itemTemplates.reload();
+        messages.reload();
+        guiConfig.reload();
+        seedManager.setDropChance(primeSeedDropChance);
+        chestManager.updateSettings(internalBufferSlots, trickleTicks);
+        plotScanner.updateSettings(verticalRadius, debounceMs, readCropBaseRates());
+        golemManager.updateSettings(defaultRadius, verticalRadius);
+        golemManager.refreshAllDisplays();
+    }
+
+    private Map<CropType, Double> readCropBaseRates() {
+        Map<CropType, Double> cropBaseRates = new EnumMap<>(CropType.class);
+        for (CropType crop : CropType.values()) {
+            double rate = getConfig().getDouble("crops." + crop.name() + ".base-rate-per-tile", crop.getDefaultBaseRatePerTile());
+            cropBaseRates.put(crop, rate);
+        }
+        return cropBaseRates;
     }
 
     @Override

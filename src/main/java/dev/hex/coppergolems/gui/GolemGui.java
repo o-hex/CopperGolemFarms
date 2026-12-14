@@ -2,10 +2,12 @@ package dev.hex.coppergolems.gui;
 
 import dev.hex.coppergolems.economy.ShardManager;
 import dev.hex.coppergolems.entity.GolemManager;
+import dev.hex.coppergolems.item.CustomSeedManager;
 import dev.hex.coppergolems.math.UpgradeTree;
 import dev.hex.coppergolems.model.GolemData;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.util.MessageManager;
+import dev.hex.coppergolems.util.TextUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -63,6 +65,7 @@ public final class GolemGui {
     private final GolemManager golemManager;
     private final ChestManager chestManager;
     private final ShardManager shardManager;
+    private final CustomSeedManager seedManager;
     private final MessageManager messages;
     private final GuiConfig guiConfig;
 
@@ -74,6 +77,7 @@ public final class GolemGui {
             GolemManager golemManager,
             ChestManager chestManager,
             ShardManager shardManager,
+            CustomSeedManager seedManager,
             MessageManager messages,
             GuiConfig guiConfig
     ) {
@@ -81,6 +85,7 @@ public final class GolemGui {
         this.golemManager = golemManager;
         this.chestManager = chestManager;
         this.shardManager = shardManager;
+        this.seedManager = seedManager;
         this.messages = messages;
         this.guiConfig = guiConfig;
     }
@@ -153,6 +158,7 @@ public final class GolemGui {
     }
 
     public void openBuffer(Player player, GolemData golem) {
+        if (golem.isSupport()) return;
         if (!acquireViewerLock(player, golem)) return;
         Holder holder = new Holder(golem.getId(), Screen.BUFFER);
         Component title = guiConfig.get("titles.buffer");
@@ -162,16 +168,40 @@ public final class GolemGui {
         player.openInventory(inv);
     }
 
-    private boolean acquireViewerLock(Player player, GolemData golem) {
+    public boolean isLockedByOther(Player player, GolemData golem) {
         UUID existingViewer = activeViewers.get(golem.getId());
         if (existingViewer != null && !existingViewer.equals(player.getUniqueId())) {
             Player other = Bukkit.getPlayer(existingViewer);
             if (other != null && other.isOnline()
                     && other.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
                     && h.getGolemId().equals(golem.getId())) {
-                messages.send(player, "golem.busy");
-                return false;
+                return true;
             }
+            activeViewers.remove(golem.getId(), existingViewer);
+        }
+        return false;
+    }
+
+    public void forceClose(UUID golemId) {
+        UUID viewerId = activeViewers.remove(golemId);
+        if (viewerId != null) {
+            Player viewer = Bukkit.getPlayer(viewerId);
+            if (viewer != null && viewer.isOnline()
+                    && viewer.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
+                    && h.getGolemId().equals(golemId)) {
+                viewer.closeInventory();
+            }
+        }
+    }
+
+    public void onQuit(Player player) {
+        activeViewers.values().removeIf(id -> id.equals(player.getUniqueId()));
+    }
+
+    private boolean acquireViewerLock(Player player, GolemData golem) {
+        if (isLockedByOther(player, golem)) {
+            messages.send(player, "golem.busy");
+            return false;
         }
         activeViewers.put(golem.getId(), player.getUniqueId());
         return true;
@@ -197,23 +227,31 @@ public final class GolemGui {
         }
 
         int plotSide = golem.getRadius() * 2 + 1;
-        String rawCrop = golem.getCropType().name().replace('_', ' ').toLowerCase();
-        String niceCrop = Character.toUpperCase(rawCrop.charAt(0)) + rawCrop.substring(1);
+        String niceCrop = TextUtil.formatCropName(golem.getCropType());
 
         // Row 0: 5 evenly spaced top-bar slots (0, 2, 4, 6, 8)
-        int chestCount = golem.getLinkedChests().size();
-        String statusTag = chestManager.isChestFull(golem)
-                ? "<#E06C75>All Full"
-                : "<#7BD389>Linked (" + chestCount + " / 16)";
-        List<Component> chestLore = golem.hasLinkedChest()
-                ? guiConfig.getList("buttons.chest-status.lore-linked", Map.of("status", statusTag))
-                : guiConfig.getList("buttons.chest-status.lore-unlinked");
-        inv.setItem(SLOT_CHEST_STATUS, makeItem(
-                Material.COPPER_CHEST,
-                guiConfig.get("buttons.chest-status.name"),
-                chestLore,
-                false
-        ));
+        if (golem.isSupport()) {
+            inv.setItem(SLOT_CHEST_STATUS, makeItem(
+                    Material.COPPER_CHEST,
+                    Component.text("No Storage (Support)", MUTED).decoration(TextDecoration.ITALIC, false),
+                    List.of(Component.text("Support Golems buff nearby Harvesters", MUTED).decoration(TextDecoration.ITALIC, false)),
+                    false
+            ));
+        } else {
+            int chestCount = golem.getLinkedChests().size();
+            String statusTag = chestManager.isChestFull(golem)
+                    ? "<#E06C75>All Full"
+                    : "<#7BD389>Linked (" + chestCount + " / 16)";
+            List<Component> chestLore = golem.hasLinkedChest()
+                    ? guiConfig.getList("buttons.chest-status.lore-linked", Map.of("status", statusTag))
+                    : guiConfig.getList("buttons.chest-status.lore-unlinked");
+            inv.setItem(SLOT_CHEST_STATUS, makeItem(
+                    Material.COPPER_CHEST,
+                    guiConfig.get("buttons.chest-status.name"),
+                    chestLore,
+                    false
+            ));
+        }
 
         double perSec = golem.getCachedRatePerSec();
         List<Component> prodLore;
@@ -226,17 +264,17 @@ public final class GolemGui {
             ));
         } else {
             String overlapStr = (golem.getOverlapEfficiency() < 0.995 ? "<#E06C75>" : "<#7BD389>")
-                    + String.format("%.0f%%", golem.getOverlapEfficiency() * 100.0);
+                    + String.format(Locale.ROOT, "%.0f%%", golem.getOverlapEfficiency() * 100.0);
             String boostStr = (golem.getSupportMultiplier() > 1.005 ? "<#7CC6FE>" : "<#A89F96>")
-                    + String.format("+%.0f%%", (golem.getSupportMultiplier() - 1.0) * 100.0);
+                    + String.format(Locale.ROOT, "+%.0f%%", (golem.getSupportMultiplier() - 1.0) * 100.0);
             prodLore = guiConfig.getList("buttons.production-stats.lore", Map.of(
                     "crop", niceCrop,
                     "range", plotSide + "x" + plotSide,
                     "tiles", String.valueOf(golem.getValidTiles()),
                     "overlap", overlapStr,
                     "boost", boostStr,
-                    "rate_sec", String.format("%.2f", perSec),
-                    "rate_hr", String.format("%.0f", perSec * 3600.0),
+                    "rate_sec", String.format(Locale.ROOT, "%.2f", perSec),
+                    "rate_hr", String.format(Locale.ROOT, "%.0f", perSec * 3600.0),
                     "oc", String.valueOf(golem.getTotalOverclocks())
             ));
         }
@@ -248,15 +286,24 @@ public final class GolemGui {
                 false
         ));
 
-        int buf = golem.getInternalBufferCount();
-        int maxBuf = chestManager.getBufferMaxItems(golem);
-        String storedTag = (buf > 0 ? "<#7BD389>" : "<#A89F96>") + buf;
-        inv.setItem(SLOT_OPEN_BUFFER, makeItem(
-                buf > 0 ? Material.CHEST_MINECART : Material.MINECART,
-                guiConfig.get("buttons.internal-buffer.name"),
-                guiConfig.getList("buttons.internal-buffer.lore", Map.of("stored", storedTag, "max", String.valueOf(maxBuf))),
-                false
-        ));
+        if (golem.isSupport()) {
+            inv.setItem(SLOT_OPEN_BUFFER, makeItem(
+                    Material.MINECART,
+                    Component.text("No Buffer (Support)", MUTED).decoration(TextDecoration.ITALIC, false),
+                    List.of(Component.text("Support Golems do not collect crops", MUTED).decoration(TextDecoration.ITALIC, false)),
+                    false
+            ));
+        } else {
+            int buf = golem.getInternalBufferCount();
+            int maxBuf = chestManager.getBufferMaxItems(golem);
+            String storedTag = (buf > 0 ? "<#7BD389>" : "<#A89F96>") + buf;
+            inv.setItem(SLOT_OPEN_BUFFER, makeItem(
+                    buf > 0 ? Material.CHEST_MINECART : Material.MINECART,
+                    guiConfig.get("buttons.internal-buffer.name"),
+                    guiConfig.getList("buttons.internal-buffer.lore", Map.of("stored", storedTag, "max", String.valueOf(maxBuf))),
+                    false
+            ));
+        }
 
         inv.setItem(SLOT_SHARDS, makeItem(
                 Material.AMETHYST_SHARD,
@@ -273,23 +320,56 @@ public final class GolemGui {
         ));
 
         // Rows 2, 3, 4: Symmetrical BTD6 upgrade tracks
-        renderPathRow(inv, player, golem, UpgradeTree.Path.A, ROW_A_START,
-                Material.GOLDEN_HOE,
-                String.format("Current speed: %.2fx", UpgradeTree.speedMultiplier(golem.getEffectiveA())));
+        String summaryA = golem.isSupport()
+                ? String.format(Locale.ROOT, "Current aura boost: +%d%%", Math.round(UpgradeTree.supportAuraBonus(golem.getEffectiveA()) * 100.0))
+                : String.format(Locale.ROOT, "Current speed: %.2fx", UpgradeTree.speedMultiplier(golem.getEffectiveA()));
+        renderPathRow(inv, player, golem, UpgradeTree.Path.A, ROW_A_START, Material.GOLDEN_HOE, summaryA);
 
-        renderPathRow(inv, player, golem, UpgradeTree.Path.B, ROW_B_START,
-                Material.SPYGLASS,
-                String.format("Current range: %dx%d · %.2fx yield", plotSide, plotSide, UpgradeTree.tileYieldMultiplier(golem.getEffectiveB())));
+        String summaryB = golem.isSupport()
+                ? String.format(Locale.ROOT, "Current aura range: %dx%d (±%d Y)", plotSide, plotSide, UpgradeTree.cropVerticalRange(golem.getEffectiveB()) + 1)
+                : String.format(Locale.ROOT, "Current range: %dx%d · %.2fx yield", plotSide, plotSide, UpgradeTree.tileYieldMultiplier(golem.getEffectiveB()));
+        renderPathRow(inv, player, golem, UpgradeTree.Path.B, ROW_B_START, Material.SPYGLASS, summaryB);
 
-        int bufSlots = chestManager.getBufferMaxItems(golem) / 64;
-        String cDesc = switch (Math.min(5, golem.getEffectiveC())) {
-            case 0, 1 -> "Current buffer: " + bufSlots + " slots";
-            case 2 -> "Current buffer: " + bufSlots + " slots · Block Compactor (9x)";
-            case 3, 4 -> "Current buffer: " + bufSlots + " slots · Super Compactor (160x)";
-            default -> "Current buffer: " + bufSlots + " slots · Overflow → Shards";
-        };
-        renderPathRow(inv, player, golem, UpgradeTree.Path.C, ROW_C_START,
-                Material.CHEST, cDesc);
+        if (golem.isSupport()) {
+            renderDisabledTrackRow(inv, ROW_C_START, "Logistics (N/A for Support)", "Support Golems only use Harvest Speed & Plot Mastery");
+        } else {
+            int bufSlots = chestManager.getBufferMaxItems(golem) / 64;
+            String cDesc = switch (Math.min(5, golem.getEffectiveC())) {
+                case 0, 1 -> "Current buffer: " + bufSlots + " slots";
+                case 2 -> "Current buffer: " + bufSlots + " slots · Block Compactor (9x)";
+                case 3, 4 -> "Current buffer: " + bufSlots + " slots · Super Compactor (160x)";
+                default -> "Current buffer: " + bufSlots + " slots · Overflow → Shards";
+            };
+            renderPathRow(inv, player, golem, UpgradeTree.Path.C, ROW_C_START, Material.CHEST, cDesc);
+        }
+    }
+
+    private void renderDisabledTrackRow(Inventory inv, int rowStart, String title, String desc) {
+        ItemStack lockedIcon = makeItem(
+                Material.BARRIER,
+                Component.text(title, MUTED).decoration(TextDecoration.ITALIC, false),
+                List.of(Component.text(desc, CORAL).decoration(TextDecoration.ITALIC, false)),
+                false
+        );
+        inv.setItem(rowStart, lockedIcon);
+        for (int tier = 1; tier <= 5; tier++) {
+            inv.setItem(rowStart + tier, makeItem(
+                    Material.RED_STAINED_GLASS_PANE,
+                    Component.text(title, CORAL).decoration(TextDecoration.ITALIC, false),
+                    List.of(Component.text(desc, MUTED).decoration(TextDecoration.ITALIC, false)),
+                    false
+            ));
+        }
+        inv.setItem(rowStart + 8, lockedIcon);
+    }
+
+    private UpgradeTree.UpgradeInfo resolveTrackInfo(UpgradeTree.Path path, int tier) {
+        UpgradeTree.UpgradeInfo fallback = UpgradeTree.upgradeInfo(path, tier);
+        String tierKey = tier <= 5 ? String.valueOf(tier) : "oc";
+        String basePath = "tracks." + path.name() + ".tiers." + tierKey;
+        String name = guiConfig.getRaw(basePath + ".name", fallback.name());
+        String desc = guiConfig.getRaw(basePath + ".desc", fallback.description());
+        return new UpgradeTree.UpgradeInfo(name, desc);
     }
 
     private void renderPathRow(
@@ -307,7 +387,7 @@ public final class GolemGui {
         boolean canNormal = UpgradeTree.canUpgradeNormal(a, b, c, path);
         boolean maxedBase = UpgradeTree.isMaxedBase(a, b, c);
         int maxAllowed = computeMaxAllowedNormalTier(a, b, c, path);
-        String trackName = UpgradeTree.trackTitle(path);
+        String trackName = guiConfig.getRaw("tracks." + path.name() + ".title", UpgradeTree.trackTitle(path));
 
         boolean completelyLockedTrack = (base == 0 && maxAllowed == 0);
         boolean trackAtCap = (!canNormal && base > 0);
@@ -316,7 +396,7 @@ public final class GolemGui {
         List<Component> upgradeLore = new ArrayList<>();
 
         if (canNormal) {
-            UpgradeTree.UpgradeInfo nextInfo = UpgradeTree.upgradeInfo(path, base + 1);
+            UpgradeTree.UpgradeInfo nextInfo = resolveTrackInfo(path, base + 1);
             buttonTitle = nextInfo.name();
             int cropCost = UpgradeTree.cropCostForNextLevel(base);
             long shardCost = UpgradeTree.shardCostForNextLevel(base);
@@ -332,20 +412,20 @@ public final class GolemGui {
                 upgradeLore.add(kv("Shards", haveShards + " / " + shardCost, haveShards >= shardCost ? VIOLET : CORAL));
             }
             upgradeLore.add(Component.empty());
-            upgradeLore.add(Component.text(affordable ? "Click to upgrade" : "Insufficient resources", affordable ? MINT : CORAL)
-                    .decoration(TextDecoration.ITALIC, false));
+            upgradeLore.add(guiConfig.get(
+                    affordable ? "labels.click-to-upgrade" : "labels.insufficient-resources"
+            ));
         } else if (completelyLockedTrack) {
             buttonTitle = trackName + " (Locked)";
-            upgradeLore.add(Component.text("Track locked by other upgrades", CORAL).decoration(TextDecoration.ITALIC, false));
+            upgradeLore.add(guiConfig.get("labels.track-locked"));
         } else {
             // Maxed at 5 or capped at 2 — keep actual track icon (NOT a barrier!)
-            buttonTitle = UpgradeTree.upgradeInfo(path, base).name();
+            buttonTitle = resolveTrackInfo(path, base).name();
             upgradeLore.add(Component.text(effectSummary, SAND).decoration(TextDecoration.ITALIC, false));
             upgradeLore.add(Component.empty());
-            upgradeLore.add(Component.text(
-                    base >= UpgradeTree.MAIN_CAP ? "Max tier reached" : "Crosspath limit reached",
-                    AMBER
-            ).decoration(TextDecoration.ITALIC, false));
+            upgradeLore.add(guiConfig.get(
+                    base >= UpgradeTree.MAIN_CAP ? "labels.max-tier-reached" : "labels.crosspath-limit"
+            ));
         }
 
         // Col 0: Always keep track icon unless entire track is locked at 0; glint when maxed at cap
@@ -358,7 +438,7 @@ public final class GolemGui {
 
         // Cols 1..5: 5-pip progress bar (Lime = owned, Yellow = available, Red = locked)
         for (int tier = 1; tier <= 5; tier++) {
-            UpgradeTree.UpgradeInfo info = UpgradeTree.upgradeInfo(path, tier);
+            UpgradeTree.UpgradeInfo info = resolveTrackInfo(path, tier);
             Material paneMat;
             Component pipName;
             List<Component> pipLore = new ArrayList<>();
@@ -368,7 +448,7 @@ public final class GolemGui {
                 paneMat = Material.LIME_STAINED_GLASS_PANE;
                 pipName = Component.text(info.name(), MINT).decoration(TextDecoration.ITALIC, false);
                 pipLore.add(Component.empty());
-                pipLore.add(Component.text("Owned", MINT).decoration(TextDecoration.ITALIC, false));
+                pipLore.add(guiConfig.get("labels.owned"));
             } else if (tier <= maxAllowed) {
                 paneMat = Material.YELLOW_STAINED_GLASS_PANE;
                 pipName = Component.text(info.name(), AMBER).decoration(TextDecoration.ITALIC, false);
@@ -377,23 +457,24 @@ public final class GolemGui {
                 pipLore.add(Component.empty());
                 pipLore.add(kv("Cost", cropCost + " crops" + (shardCost > 0 ? " + " + shardCost + " Shards" : ""), AMBER));
                 if (tier == base + 1) {
-                    pipLore.add(Component.text("Click to upgrade", MINT).decoration(TextDecoration.ITALIC, false));
+                    pipLore.add(guiConfig.get("labels.click-to-upgrade"));
                 }
             } else {
                 paneMat = Material.RED_STAINED_GLASS_PANE;
                 pipName = Component.text(info.name(), CORAL).decoration(TextDecoration.ITALIC, false);
                 pipLore.add(Component.empty());
-                pipLore.add(Component.text("Locked", CORAL).decoration(TextDecoration.ITALIC, false));
+                pipLore.add(guiConfig.get("labels.locked"));
             }
             inv.setItem(rowStart + tier, makeItem(paneMat, pipName, pipLore, false));
         }
 
         // Col 6: Orange Overclock status pip
+        UpgradeTree.UpgradeInfo ocInfo = resolveTrackInfo(path, 6);
         if (oc > 0) {
             ItemStack ocPip = makeItem(
                     Material.ORANGE_STAINED_GLASS_PANE,
                     Component.text("Overclock +" + oc + " · " + trackName, AMBER).decoration(TextDecoration.ITALIC, false),
-                    List.of(Component.text(UpgradeTree.upgradeInfo(path, 6).description(), SAND).decoration(TextDecoration.ITALIC, false)),
+                    List.of(Component.text(ocInfo.description(), SAND).decoration(TextDecoration.ITALIC, false)),
                     true
             );
             ocPip.setAmount(Math.min(64, oc));
@@ -406,25 +487,29 @@ public final class GolemGui {
         double chance = UpgradeTree.overclockSuccessChance(totalOc);
         long haveShards = shardManager.getShards(player.getUniqueId());
 
-        List<Component> ocLore = new ArrayList<>();
+        List<Component> ocLore;
         if (!maxedBase) {
-            ocLore.add(Component.text("Max out all available upgrades", MUTED).decoration(TextDecoration.ITALIC, false));
-            ocLore.add(Component.text("to unlock Overclocking", MUTED).decoration(TextDecoration.ITALIC, false));
+            ocLore = guiConfig.getList("labels.oc-locked-lore");
         } else {
-            ocLore.add(Component.text(UpgradeTree.upgradeInfo(path, 6).description(), SAND).decoration(TextDecoration.ITALIC, false));
-            ocLore.add(Component.empty());
-            ocLore.add(kv("Current OC", "+" + oc, SKY));
-            ocLore.add(kv("Shard Cost", haveShards + " / " + ocCost, haveShards >= ocCost ? VIOLET : CORAL));
-            ocLore.add(kv("Success Rate", String.format("%.0f%%", chance * 100.0), chance >= 0.5 ? MINT : AMBER));
-            ocLore.add(Component.text("Fail: Lose Shards & -1 OC (base safe)", CORAL).decoration(TextDecoration.ITALIC, false));
-            ocLore.add(Component.empty());
-            ocLore.add(Component.text(haveShards >= ocCost ? "Click to gamble Overclock" : "Not enough Shards", haveShards >= ocCost ? AMBER : CORAL)
-                    .decoration(TextDecoration.ITALIC, false));
+            String shardsHaveStr = (haveShards >= ocCost ? "<#C792EA>" : "<#E06C75>") + haveShards;
+            String chanceStr = (chance >= 0.5 ? "<#7BD389>" : "<#F6C177>") + String.format(Locale.ROOT, "%.0f", chance * 100.0);
+            String actionStr = guiConfig.getRaw(
+                    haveShards >= ocCost ? "labels.oc-click-gamble" : "labels.oc-not-enough-shards",
+                    haveShards >= ocCost ? "<#F6C177>Click to gamble Overclock" : "<#E06C75>Not enough Shards"
+            );
+            ocLore = guiConfig.getList("labels.oc-unlocked-lore", Map.of(
+                    "desc", ocInfo.description(),
+                    "oc", String.valueOf(oc),
+                    "shards_have", shardsHaveStr,
+                    "shards_cost", String.valueOf(ocCost),
+                    "chance", chanceStr,
+                    "action", actionStr
+            ));
         }
 
         inv.setItem(rowStart + 8, makeItem(
                 maxedBase ? Material.BLAZE_POWDER : Material.BARRIER,
-                Component.text("Overclock · " + trackName, maxedBase ? AMBER : MUTED).decoration(TextDecoration.ITALIC, false),
+                Component.text(ocInfo.name(), maxedBase ? AMBER : MUTED).decoration(TextDecoration.ITALIC, false),
                 ocLore,
                 maxedBase && haveShards >= ocCost
         ));
@@ -460,8 +545,8 @@ public final class GolemGui {
             if (i >= unlockedSlots) {
                 inv.setItem(i, makeItem(
                         Material.RED_STAINED_GLASS_PANE,
-                        Component.text("Locked Buffer Slot", CORAL).decoration(TextDecoration.ITALIC, false),
-                        List.of(Component.text("Upgrade Logistics to unlock", MUTED).decoration(TextDecoration.ITALIC, false)),
+                        guiConfig.get("buttons.locked-buffer-slot.name"),
+                        guiConfig.getList("buttons.locked-buffer-slot.lore"),
                         false
                 ));
             } else if (remaining > 0) {
@@ -493,7 +578,7 @@ public final class GolemGui {
 
     public void handleClick(Player player, Holder holder, int slot, Inventory topInv, boolean isShiftClick) {
         GolemData golem = golemManager.getGolemById(holder.getGolemId());
-        if (golem == null) {
+        if (golem == null || !acquireViewerLock(player, golem)) {
             player.closeInventory();
             return;
         }
@@ -519,6 +604,7 @@ public final class GolemGui {
         }
 
         if (slot == SLOT_OPEN_BUFFER) {
+            if (golem.isSupport()) return;
             if (isShiftClick) {
                 collectAllBuffer(player, golem);
                 populateMain(topInv, player, golem);
@@ -558,6 +644,8 @@ public final class GolemGui {
     }
 
     private void withdrawSingleSlot(Player player, GolemData golem, int slotIndex) {
+        int unlockedSlots = Math.min(FULL_BUF_SLOTS, chestManager.getBufferMaxItems(golem) / 64);
+        if (slotIndex < 0 || slotIndex >= unlockedSlots) return;
         int buf = golem.getInternalBufferCount();
         if (buf <= 0) return;
 
@@ -606,8 +694,22 @@ public final class GolemGui {
         player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.7f, 1.1f);
     }
 
+    private void applyUpgradeRescan(GolemData golem, UpgradeTree.Path path) {
+        switch (path) {
+            case B -> golemManager.updateRadiusAndRescan(golem);
+            case C -> golemManager.updateLogisticsAndRescan(golem);
+            case A -> {
+                golemManager.revalidateIfStale(golem);
+                if (golem.isSupport()) {
+                    golemManager.rescanNeighbors(golem);
+                }
+            }
+        }
+    }
+
     private void tryNormalUpgrade(Player player, GolemData golem, UpgradeTree.Path path) {
-        if (!UpgradeTree.canUpgradeNormal(golem.getPathA(), golem.getPathB(), golem.getPathC(), path)) {
+        if ((golem.isSupport() && path == UpgradeTree.Path.C)
+                || !UpgradeTree.canUpgradeNormal(golem.getPathA(), golem.getPathB(), golem.getPathC(), path)) {
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6f, 1.0f);
             return;
         }
@@ -619,7 +721,7 @@ public final class GolemGui {
         if (countCrops(player, cropMat) < cropCost) {
             messages.send(player, "golem.upgrade-need-crops", Map.of(
                     "cost", String.valueOf(cropCost),
-                    "crop", cropMat.name().toLowerCase(),
+                    "crop", TextUtil.formatCropName(golem.getCropType()),
                     "track", UpgradeTree.trackTitle(path)
             ));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
@@ -638,18 +740,18 @@ public final class GolemGui {
 
         chestManager.flushToChest(golem, System.currentTimeMillis(), false);
         golem.setBaseLevel(path, cur + 1);
-        if (path == UpgradeTree.Path.B) {
-            golemManager.updateRadiusAndRescan(golem);
-        } else {
-            golemManager.revalidateIfStale(golem);
-        }
+        applyUpgradeRescan(golem, path);
         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
-        String unlockedName = UpgradeTree.upgradeInfo(path, cur + 1).name();
+        String unlockedName = resolveTrackInfo(path, cur + 1).name();
         messages.send(player, "golem.upgrade-success", Map.of("upgrade", unlockedName));
         open(player, golem);
     }
 
     private void tryOverclock(Player player, GolemData golem, UpgradeTree.Path path) {
+        if (golem.isSupport() && path == UpgradeTree.Path.C) {
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6f, 1.0f);
+            return;
+        }
         if (!UpgradeTree.isMaxedBase(golem.getPathA(), golem.getPathB(), golem.getPathC())) {
             messages.send(player, "golem.oc-locked");
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
@@ -670,11 +772,7 @@ public final class GolemGui {
 
         if (success) {
             golem.setOcLevel(path, golem.getOcLevel(path) + 1);
-            if (path == UpgradeTree.Path.B) {
-                golemManager.updateRadiusAndRescan(golem);
-            } else {
-                golemManager.revalidateIfStale(golem);
-            }
+            applyUpgradeRescan(golem, path);
             player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.8f, 1.4f);
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.5f);
             messages.send(player, "golem.oc-success", Map.of(
@@ -686,11 +784,7 @@ public final class GolemGui {
             if (curOc > 0) {
                 golem.setOcLevel(path, curOc - 1);
             }
-            if (path == UpgradeTree.Path.B) {
-                golemManager.updateRadiusAndRescan(golem);
-            } else {
-                golemManager.revalidateIfStale(golem);
-            }
+            applyUpgradeRescan(golem, path);
             player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_EXTINGUISH_FIRE, 0.9f, 0.8f);
             player.getWorld().spawnParticle(Particle.LARGE_SMOKE, player.getLocation().add(0, 1, 0), 12, 0.3, 0.3, 0.3, 0.05);
             if (curOc > 0) {
@@ -705,22 +799,30 @@ public final class GolemGui {
         open(player, golem);
     }
 
-    private static int countCrops(Player player, Material mat) {
+    private boolean isEligiblePlainCrop(ItemStack item, Material mat) {
+        return item != null
+                && item.getType() == mat
+                && !chestManager.isCondensedCrop(item)
+                && !seedManager.isCustomSeed(item)
+                && !golemManager.isGolemItem(item);
+    }
+
+    private int countCrops(Player player, Material mat) {
         int total = 0;
         for (ItemStack item : player.getInventory().getContents()) {
-            if (item != null && item.getType() == mat) {
+            if (isEligiblePlainCrop(item, mat)) {
                 total += item.getAmount();
             }
         }
         return total;
     }
 
-    private static void consumeCrops(Player player, Material mat, int needed) {
+    private void consumeCrops(Player player, Material mat, int needed) {
         int remaining = needed;
         ItemStack[] contents = player.getInventory().getContents();
         for (int i = 0; i < contents.length && remaining > 0; i++) {
             ItemStack item = contents[i];
-            if (item != null && item.getType() == mat) {
+            if (isEligiblePlainCrop(item, mat)) {
                 int take = Math.min(remaining, item.getAmount());
                 item.setAmount(item.getAmount() - take);
                 if (item.getAmount() <= 0) {

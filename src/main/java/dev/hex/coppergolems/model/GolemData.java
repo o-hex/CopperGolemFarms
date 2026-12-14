@@ -45,6 +45,7 @@ public final class GolemData {
     private long lastFlushedMillis;
     private double fractionalRemainder;
     private int internalBufferCount;
+    private int overflowAccumulator;
 
     private UUID entityUuid;
 
@@ -175,7 +176,11 @@ public final class GolemData {
     }
 
     public int getRadius() { return radius; }
-    public void setRadius(int radius) { this.radius = radius; }
+    public void setRadius(int radius) { this.radius = Math.max(0, radius); }
+
+    public int getIndexRadius() {
+        return Math.max(radius, isSupport() ? 0 : UpgradeTree.chestHorizontalRange(getEffectiveC()));
+    }
 
     public boolean hasLinkedChest() {
         return !linkedChests.isEmpty();
@@ -225,6 +230,9 @@ public final class GolemData {
 
     public int getInternalBufferCount() { return internalBufferCount; }
     public void setInternalBufferCount(int internalBufferCount) { this.internalBufferCount = Math.max(0, internalBufferCount); }
+
+    public int getOverflowAccumulator() { return overflowAccumulator; }
+    public void setOverflowAccumulator(int overflowAccumulator) { this.overflowAccumulator = Math.max(0, overflowAccumulator); }
 
     public UUID getEntityUuid() { return entityUuid; }
     public void setEntityUuid(UUID entityUuid) { this.entityUuid = entityUuid; }

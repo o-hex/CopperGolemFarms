@@ -1,5 +1,6 @@
 package dev.hex.coppergolems.command;
 
+import dev.hex.coppergolems.CopperGolemFarmsPlugin;
 import dev.hex.coppergolems.economy.GlobalBoostManager;
 import dev.hex.coppergolems.economy.ShardManager;
 import dev.hex.coppergolems.entity.GolemManager;
@@ -18,18 +19,21 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.plugin.Plugin;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 public final class GolemCommand implements CommandExecutor, TabCompleter {
-    private final Plugin plugin;
+    private static final Pattern VALID_ITEM_ID = Pattern.compile("[a-zA-Z0-9_-]+");
+
+    private final CopperGolemFarmsPlugin plugin;
     private final GolemManager golemManager;
     private final CustomSeedManager seedManager;
     private final ShardManager shardManager;
@@ -39,7 +43,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
     private final GlobalBoostManager globalBoostManager;
 
     public GolemCommand(
-            Plugin plugin,
+            CopperGolemFarmsPlugin plugin,
             GolemManager golemManager,
             CustomSeedManager seedManager,
             ShardManager shardManager,
@@ -61,16 +65,12 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0) {
-            sender.sendMessage(Component.text("Usage: /golem give <crop> | /golem seed <crop> [amt] | /golem shards <give|get> <player> [amt] | /golem item <save|reload|list> | /golem reload | /golem list", NamedTextColor.YELLOW));
+            sender.sendMessage(Component.text("Usage: /golem give <crop|support> | /golem seed <crop> [amt] | /golem shards <give|get> <player> [amt] | /golem boost <mult|status> [min] | /golem item <save|reload|list> | /golem reload | /golem list", NamedTextColor.YELLOW));
             return true;
         }
 
         if (args[0].equalsIgnoreCase("reload")) {
-            plugin.reloadConfig();
-            itemTemplates.reload();
-            messages.reload();
-            guiConfig.reload();
-            golemManager.refreshAllDisplays();
+            plugin.reloadSettings();
             messages.send(sender, "commands.reloaded");
             return true;
         }
@@ -80,7 +80,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("Active Copper Golems: " + all.size(), NamedTextColor.GOLD));
             for (GolemData g : all) {
                 sender.sendMessage(Component.text(
-                        String.format(" - %s %s at (%d,%d,%d) | tiles=%d | rate=%.2f/s",
+                        String.format(Locale.ROOT, " - %s %s at (%d,%d,%d) | tiles=%d | rate=%.2f/s",
                                 g.getCropType().name(), g.getPathLabel(), g.getX(), g.getY(), g.getZ(),
                                 g.getValidTiles(), g.getCachedRatePerSec()),
                         NamedTextColor.GRAY
@@ -99,7 +99,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
             if (args[1].equalsIgnoreCase("support")) {
-                player.getInventory().addItem(golemManager.createSupportGolemItem());
+                giveOrDrop(player, golemManager.createSupportGolemItem());
                 player.sendMessage(Component.text("Given Support Copper Golem.", NamedTextColor.AQUA));
                 return true;
             }
@@ -108,7 +108,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage(Component.text("Unknown crop: " + args[1], NamedTextColor.RED));
                 return true;
             }
-            player.getInventory().addItem(golemManager.createGolemItem(crop.get()));
+            giveOrDrop(player, golemManager.createGolemItem(crop.get()));
             player.sendMessage(Component.text("Given Copper Golem (" + crop.get().name() + " 0-0-0).", NamedTextColor.GREEN));
             return true;
         }
@@ -129,9 +129,25 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
             }
             int amt = 1;
             if (args.length >= 3) {
-                try { amt = Math.max(1, Integer.parseInt(args[2])); } catch (NumberFormatException ignored) {}
+                try {
+                    amt = Integer.parseInt(args[2]);
+                } catch (NumberFormatException e) {
+                    sender.sendMessage(Component.text("Invalid amount.", NamedTextColor.RED));
+                    return true;
+                }
+                if (amt <= 0 || amt > 2304) {
+                    sender.sendMessage(Component.text("Amount must be between 1 and 2304.", NamedTextColor.RED));
+                    return true;
+                }
             }
-            player.getInventory().addItem(seedManager.createSeed(crop.get(), amt));
+            ItemStack sample = seedManager.createSeed(crop.get(), 1);
+            int maxStack = Math.max(1, sample.getMaxStackSize());
+            int remaining = amt;
+            while (remaining > 0) {
+                int batch = Math.min(remaining, maxStack);
+                giveOrDrop(player, seedManager.createSeed(crop.get(), batch));
+                remaining -= batch;
+            }
             player.sendMessage(Component.text("Given " + amt + " Prime " + crop.get().name() + " Seed(s).", NamedTextColor.GOLD));
             return true;
         }
@@ -153,6 +169,10 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
             if (args[1].equalsIgnoreCase("give") && args.length >= 4) {
                 try {
                     long amt = Long.parseLong(args[3]);
+                    if (amt <= 0) {
+                        sender.sendMessage(Component.text("Amount must be > 0.", NamedTextColor.RED));
+                        return true;
+                    }
                     shardManager.addShards(target.getUniqueId(), amt);
                     sender.sendMessage(Component.text("Gave " + amt + " Shards to " + target.getName() + " (new balance: " + shardManager.getShards(target.getUniqueId()) + ").", NamedTextColor.LIGHT_PURPLE));
                 } catch (NumberFormatException e) {
@@ -169,7 +189,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
                 double mult = globalBoostManager.getCurrentMultiplier();
                 long remSec = globalBoostManager.getRemainingMillis() / 1000L;
                 if (mult > 1.0 && remSec > 0) {
-                    sender.sendMessage(Component.text(String.format("Active Server-Wide Boost: %.2fx (%ds remaining)", mult, remSec), NamedTextColor.GOLD));
+                    sender.sendMessage(Component.text(String.format(Locale.ROOT, "Active Server-Wide Boost: %.2fx (%ds remaining)", mult, remSec), NamedTextColor.GOLD));
                 } else {
                     sender.sendMessage(Component.text("No active Server-Wide Boost (1.0x).", NamedTextColor.GRAY));
                 }
@@ -182,12 +202,12 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
             try {
                 double mult = Double.parseDouble(args[1]);
                 long minutes = Long.parseLong(args[2]);
-                if (mult <= 1.0 || minutes <= 0) {
-                    sender.sendMessage(Component.text("Multiplier must be > 1.0 and minutes > 0.", NamedTextColor.RED));
+                if (!Double.isFinite(mult) || mult <= 1.0 || minutes <= 0) {
+                    sender.sendMessage(Component.text("Multiplier must be finite > 1.0 and minutes > 0.", NamedTextColor.RED));
                     return true;
                 }
                 globalBoostManager.activateBoost(mult, minutes * 60_000L);
-                Bukkit.broadcast(Component.text(String.format("★ Server-Wide Copper Golem Boost: %.2fx output for %d minutes!", mult, minutes), NamedTextColor.GOLD));
+                Bukkit.broadcast(Component.text(String.format(Locale.ROOT, "★ Server-Wide Copper Golem Boost: %.2fx output for %d minutes!", mult, minutes), NamedTextColor.GOLD));
             } catch (NumberFormatException e) {
                 sender.sendMessage(Component.text("Usage: /golem boost <multiplier> <minutes>", NamedTextColor.RED));
             }
@@ -217,6 +237,10 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage(Component.text("Usage: /golem item save <id> (e.g., golem_item, prime_seed, wrench)", NamedTextColor.YELLOW));
                     return true;
                 }
+                if (!VALID_ITEM_ID.matcher(args[2]).matches()) {
+                    sender.sendMessage(Component.text("Invalid template ID. Use only letters, numbers, underscores, or hyphens.", NamedTextColor.RED));
+                    return true;
+                }
                 ItemStack held = player.getInventory().getItemInMainHand();
                 if (held.getType().isAir()) {
                     sender.sendMessage(Component.text("Hold the custom item you want to save in your main hand.", NamedTextColor.RED));
@@ -224,7 +248,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
                 }
                 try {
                     itemTemplates.saveFromItem(args[2], held);
-                    sender.sendMessage(Component.text("Saved held item NBT & display to items.yml under '" + args[2].toLowerCase() + "'. Edit name/lore placeholders in items.yml and run /golem item reload.", NamedTextColor.GREEN));
+                    sender.sendMessage(Component.text("Saved held item NBT & display to items.yml under '" + args[2].toLowerCase(Locale.ROOT) + "'. Edit name/lore placeholders in items.yml and run /golem item reload.", NamedTextColor.GREEN));
                 } catch (IOException e) {
                     sender.sendMessage(Component.text("Failed to save items.yml: " + e.getMessage(), NamedTextColor.RED));
                 }
@@ -234,8 +258,15 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        sender.sendMessage(Component.text("Unknown subcommand. Use /golem give, seed, shards, item, or list.", NamedTextColor.RED));
+        sender.sendMessage(Component.text("Unknown subcommand. Use /golem give, seed, shards, boost, item, reload, or list.", NamedTextColor.RED));
         return true;
+    }
+
+    private static void giveOrDrop(Player player, ItemStack stack) {
+        Map<Integer, ItemStack> leftover = player.getInventory().addItem(stack);
+        for (ItemStack rem : leftover.values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), rem);
+        }
     }
 
     @Override
@@ -244,7 +275,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
             return List.of("give", "seed", "shards", "boost", "item", "reload", "list");
         }
         if (args.length == 2 && (args[0].equalsIgnoreCase("give") || args[0].equalsIgnoreCase("seed"))) {
-            List<String> list = new ArrayList<>(Arrays.stream(CropType.values()).map(c -> c.name().toLowerCase()).toList());
+            List<String> list = new ArrayList<>(Arrays.stream(CropType.values()).map(c -> c.name().toLowerCase(Locale.ROOT)).toList());
             if (args[0].equalsIgnoreCase("give")) {
                 list.add("support");
             }
@@ -252,6 +283,12 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("shards")) {
             return List.of("give", "get");
+        }
+        if (args.length == 3 && args[0].equalsIgnoreCase("shards")) {
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("boost")) {
+            return List.of("status", "2.0");
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("item")) {
             return List.of("save", "reload", "list");

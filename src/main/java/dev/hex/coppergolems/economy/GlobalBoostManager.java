@@ -14,7 +14,7 @@ public final class GlobalBoostManager {
     private final List<BoostWindow> windows = new ArrayList<>();
 
     public synchronized void activateBoost(double multiplier, long durationMillis) {
-        if (multiplier <= 1.0 || durationMillis <= 0L) return;
+        if (!Double.isFinite(multiplier) || multiplier <= 1.0 || durationMillis <= 0L) return;
         long now = System.currentTimeMillis();
         windows.add(new BoostWindow(now, now + durationMillis, multiplier));
         // Keep history bounded (drop windows older than 7 days)
@@ -46,17 +46,41 @@ public final class GlobalBoostManager {
 
     /**
      * Integrates effective elapsed milliseconds between [fromMillis, toMillis] taking all boost windows into account.
+     * Uses the maximum active boost multiplier on any overlapping sub-interval, matching getCurrentMultiplier().
      */
     public synchronized long computeEffectiveElapsedMillis(long fromMillis, long toMillis) {
         if (toMillis <= fromMillis) return 0L;
         long baseElapsed = toMillis - fromMillis;
-        double bonusMillis = 0.0;
+        if (windows.isEmpty()) {
+            return baseElapsed;
+        }
+
+        // Collect sorted unique boundary timestamps within [fromMillis, toMillis]
+        java.util.TreeSet<Long> points = new java.util.TreeSet<>();
+        points.add(fromMillis);
+        points.add(toMillis);
         for (BoostWindow w : windows) {
-            long overlapStart = Math.max(fromMillis, w.startMillis);
-            long overlapEnd = Math.min(toMillis, w.endMillis);
-            if (overlapEnd > overlapStart) {
-                bonusMillis += (overlapEnd - overlapStart) * (w.multiplier - 1.0);
+            if (w.endMillis > fromMillis && w.startMillis < toMillis) {
+                points.add(Math.max(fromMillis, w.startMillis));
+                points.add(Math.min(toMillis, w.endMillis));
             }
+        }
+
+        double bonusMillis = 0.0;
+        Long prev = null;
+        for (Long cur : points) {
+            if (prev != null && cur > prev) {
+                double maxMult = 1.0;
+                for (BoostWindow w : windows) {
+                    if (w.startMillis <= prev && w.endMillis >= cur) {
+                        maxMult = Math.max(maxMult, w.multiplier);
+                    }
+                }
+                if (maxMult > 1.0) {
+                    bonusMillis += (cur - prev) * (maxMult - 1.0);
+                }
+            }
+            prev = cur;
         }
         return baseElapsed + Math.round(bonusMillis);
     }

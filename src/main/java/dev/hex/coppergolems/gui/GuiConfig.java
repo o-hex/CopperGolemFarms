@@ -36,7 +36,7 @@ public final class GuiConfig {
         String raw = config.getString(path, path);
         if (placeholders != null) {
             for (var e : placeholders.entrySet()) {
-                raw = raw.replace("{" + e.getKey() + "}", e.getValue());
+                raw = raw.replace("{" + e.getKey() + "}", e.getValue() != null ? e.getValue() : "");
             }
         }
         return MM.deserialize(raw).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
@@ -53,7 +53,7 @@ public final class GuiConfig {
             String s = line;
             if (placeholders != null) {
                 for (var e : placeholders.entrySet()) {
-                    s = s.replace("{" + e.getKey() + "}", e.getValue());
+                    s = s.replace("{" + e.getKey() + "}", e.getValue() != null ? e.getValue() : "");
                 }
             }
             out.add(MM.deserialize(s).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));

@@ -10,14 +10,20 @@ import java.util.List;
 import java.util.UUID;
 
 public final class GolemRepository {
+    private final File dbFile;
     private final String jdbcUrl;
     private Connection connection;
 
     public GolemRepository(File dbFile) {
+        this.dbFile = dbFile;
         this.jdbcUrl = "jdbc:sqlite:" + dbFile.getAbsolutePath();
     }
 
     public void init() throws SQLException {
+        File parent = dbFile.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
         connection = DriverManager.getConnection(jdbcUrl);
         try (Statement st = connection.createStatement()) {
             st.execute("PRAGMA journal_mode=WAL;");
@@ -59,6 +65,7 @@ public final class GolemRepository {
             addColumnIfMissing(st, "oc_c", "INTEGER NOT NULL DEFAULT 0");
             addColumnIfMissing(st, "role", "TEXT NOT NULL DEFAULT 'HARVESTER'");
             addColumnIfMissing(st, "linked_chests", "TEXT");
+            addColumnIfMissing(st, "overflow_accumulator", "INTEGER NOT NULL DEFAULT 0");
 
             st.execute("""
                 CREATE TABLE IF NOT EXISTS shards (
@@ -116,22 +123,30 @@ public final class GolemRepository {
                 int ocB = rs.getInt("oc_b");
                 int ocC = rs.getInt("oc_c");
                 int radius = rs.getInt("radius");
-                Integer cx = (Integer) rs.getObject("chest_x");
-                Integer cy = (Integer) rs.getObject("chest_y");
-                Integer cz = (Integer) rs.getObject("chest_z");
+                Number cxNum = (Number) rs.getObject("chest_x");
+                Number cyNum = (Number) rs.getObject("chest_y");
+                Number czNum = (Number) rs.getObject("chest_z");
+                Integer cx = cxNum != null ? cxNum.intValue() : null;
+                Integer cy = cyNum != null ? cyNum.intValue() : null;
+                Integer cz = czNum != null ? czNum.intValue() : null;
                 int validTiles = rs.getInt("valid_tiles");
                 double rate = rs.getDouble("cached_rate_per_sec");
                 long lastFlushed = rs.getLong("last_flushed_millis");
                 double rem = rs.getDouble("fractional_remainder");
                 int buf = rs.getInt("internal_buffer_count");
+                int overflowAcc = rs.getInt("overflow_accumulator");
                 String entRaw = rs.getString("entity_uuid");
-                UUID entUuid = entRaw != null ? UUID.fromString(entRaw) : null;
+                UUID entUuid = null;
+                if (entRaw != null) {
+                    try { entUuid = UUID.fromString(entRaw); } catch (IllegalArgumentException ignored) {}
+                }
 
                 GolemData g = new GolemData(
                         id, owner, world, x, y, z,
                         crop, pathA, pathB, pathC, ocA, ocB, ocC, radius,
                         cx, cy, cz, validTiles, rate, lastFlushed, rem, buf, entUuid
                 );
+                g.setOverflowAccumulator(overflowAcc);
                 String roleRaw = rs.getString("role");
                 if ("SUPPORT".equalsIgnoreCase(roleRaw)) {
                     g.setRole(GolemData.Role.SUPPORT);
@@ -160,8 +175,8 @@ public final class GolemRepository {
                 id, owner_uuid, world_name, x, y, z, crop_type, tier,
                 path_a, path_b, path_c, oc_a, oc_b, oc_c, radius,
                 chest_x, chest_y, chest_z, valid_tiles, cached_rate_per_sec,
-                last_flushed_millis, fractional_remainder, internal_buffer_count, entity_uuid, role, linked_chests
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                last_flushed_millis, fractional_remainder, internal_buffer_count, entity_uuid, role, linked_chests, overflow_accumulator
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 crop_type=excluded.crop_type,
                 tier=excluded.tier,
@@ -182,7 +197,8 @@ public final class GolemRepository {
                 internal_buffer_count=excluded.internal_buffer_count,
                 entity_uuid=excluded.entity_uuid,
                 role=excluded.role,
-                linked_chests=excluded.linked_chests
+                linked_chests=excluded.linked_chests,
+                overflow_accumulator=excluded.overflow_accumulator
             """;
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, g.getId().toString());
@@ -226,6 +242,7 @@ public final class GolemRepository {
                 sb.append(pos.x()).append(',').append(pos.y()).append(',').append(pos.z());
             }
             ps.setString(26, sb.toString());
+            ps.setInt(27, g.getOverflowAccumulator());
             ps.executeUpdate();
         }
     }

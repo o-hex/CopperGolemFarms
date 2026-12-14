@@ -17,10 +17,11 @@ import java.util.function.Supplier;
 public final class PlotScanner {
 
     private final Plugin plugin;
-    private final int verticalRadius;
-    private final long debounceTicks;
-    private final Map<CropType, Double> cropBaseRates;
+    private volatile int verticalRadius;
+    private volatile long debounceTicks;
+    private volatile Map<CropType, Double> cropBaseRates;
     private final Supplier<Collection<GolemData>> allGolemsSupplier;
+    private final Consumer<GolemData> beforeScanCallback;
     private final Map<UUID, BukkitTask> pendingRescans = new HashMap<>();
 
     public PlotScanner(
@@ -28,13 +29,21 @@ public final class PlotScanner {
             int verticalRadius,
             long debounceMs,
             Map<CropType, Double> cropBaseRates,
-            Supplier<Collection<GolemData>> allGolemsSupplier
+            Supplier<Collection<GolemData>> allGolemsSupplier,
+            Consumer<GolemData> beforeScanCallback
     ) {
         this.plugin = plugin;
         this.verticalRadius = verticalRadius;
         this.debounceTicks = Math.max(1L, debounceMs / 50L);
         this.cropBaseRates = cropBaseRates;
         this.allGolemsSupplier = allGolemsSupplier;
+        this.beforeScanCallback = beforeScanCallback;
+    }
+
+    public void updateSettings(int verticalRadius, long debounceMs, Map<CropType, Double> cropBaseRates) {
+        this.verticalRadius = verticalRadius;
+        this.debounceTicks = Math.max(1L, debounceMs / 50L);
+        this.cropBaseRates = cropBaseRates;
     }
 
     public void scheduleDebouncedScan(
@@ -54,6 +63,10 @@ public final class PlotScanner {
 
             if (!isRegistered(golem)) {
                 return;
+            }
+
+            if (beforeScanCallback != null && !golem.isSupport()) {
+                beforeScanCallback.accept(golem);
             }
 
             scanNow(golem);

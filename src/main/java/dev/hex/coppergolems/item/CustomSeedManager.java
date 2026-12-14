@@ -22,7 +22,7 @@ import java.util.concurrent.ThreadLocalRandom;
 public final class CustomSeedManager {
     private final NamespacedKey keySeedCrop;
     private final ItemTemplateManager itemTemplates;
-    private final double dropChance;
+    private volatile double dropChance;
 
     public CustomSeedManager(Plugin plugin, ItemTemplateManager itemTemplates, double dropChance) {
         this.keySeedCrop = new NamespacedKey(plugin, "prime_seed_crop");
@@ -38,6 +38,10 @@ public final class CustomSeedManager {
         return dropChance;
     }
 
+    public void setDropChance(double dropChance) {
+        this.dropChance = Math.max(0.0, Math.min(1.0, dropChance));
+    }
+
     public ItemStack createSeed(CropType crop, int amount) {
         Material fallback = switch (crop) {
             case WHEAT -> Material.WHEAT_SEEDS;
@@ -46,8 +50,7 @@ public final class CustomSeedManager {
             case BEETROOT -> Material.BEETROOT_SEEDS;
             case NETHER_WART -> Material.NETHER_WART;
         };
-        String rawCrop = crop.name().replace('_', ' ').toLowerCase();
-        String niceCrop = Character.toUpperCase(rawCrop.charAt(0)) + rawCrop.substring(1);
+        String niceCrop = TextUtil.formatCropName(crop);
 
         ItemStack item = itemTemplates.buildItem(
                 ItemTemplateManager.ID_PRIME_SEED,

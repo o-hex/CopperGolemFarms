@@ -15,7 +15,7 @@ public final class ShardManager {
         this.repository = repository;
     }
 
-    public long getShards(UUID playerUuid) {
+    public synchronized long getShards(UUID playerUuid) {
         return cache.computeIfAbsent(playerUuid, id -> {
             try {
                 return repository.getShards(id);
@@ -25,16 +25,17 @@ public final class ShardManager {
         });
     }
 
-    public void addShards(UUID playerUuid, long amount) {
+    public synchronized void addShards(UUID playerUuid, long amount) {
         if (amount <= 0) return;
-        long next = getShards(playerUuid) + amount;
+        long current = getShards(playerUuid);
+        long next = (Long.MAX_VALUE - current < amount) ? Long.MAX_VALUE : current + amount;
         cache.put(playerUuid, next);
         try {
             repository.setShards(playerUuid, next);
         } catch (SQLException ignored) {}
     }
 
-    public boolean spendShards(UUID playerUuid, long amount) {
+    public synchronized boolean spendShards(UUID playerUuid, long amount) {
         if (amount <= 0) return true;
         long current = getShards(playerUuid);
         if (current < amount) return false;
