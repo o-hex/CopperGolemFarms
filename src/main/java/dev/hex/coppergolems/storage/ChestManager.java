@@ -36,8 +36,8 @@ import java.util.function.Consumer;
  * with Path C Logistics: dynamic buffer, Auto-Compactor I, Super-Compactor, and Overflow Shard Converter.
  */
 public final class ChestManager {
-    private static final int SUPER_COMPACT_RATIO = 160;
-    private static final int OVERFLOW_ITEMS_PER_SHARD = 64;
+    private static final int SUPER_COMPACT_RATIO = 64;
+    private static final int OVERFLOW_ITEMS_PER_SHARD = 25000;
 
     private final Plugin plugin;
     private volatile int baseBufferSlots;
@@ -223,27 +223,29 @@ public final class ChestManager {
         for (Inventory chestInv : chestInvs) {
             if (remainingRaw <= 0) break;
 
-            // Super-Compactor (Path C >= 3): 160 raw -> 1 Condensed Crop
-            if (effC >= 3 && remainingRaw >= SUPER_COMPACT_RATIO) {
-                long condensedCount = remainingRaw / SUPER_COMPACT_RATIO;
-                long added = addStacks(chestInv, condensedTemplates.get(golem.getCropType()), condensedCount);
-                depositedRaw += added * SUPER_COMPACT_RATIO;
-                remainingRaw -= added * SUPER_COMPACT_RATIO;
-            }
+            if (effC >= 3) {
+                // Super-Compactor (Path C >= 3): 64 raw -> 1 Condensed Crop; hold <64 remainder in buffer
+                if (remainingRaw >= SUPER_COMPACT_RATIO) {
+                    long condensedCount = remainingRaw / SUPER_COMPACT_RATIO;
+                    long added = addStacks(chestInv, condensedTemplates.get(golem.getCropType()), condensedCount);
+                    depositedRaw += added * SUPER_COMPACT_RATIO;
+                    remainingRaw -= added * SUPER_COMPACT_RATIO;
+                }
+            } else {
+                // Auto-Compactor I (Path C >= 2): 9 Wheat -> 1 Hay Bale
+                if (effC >= 2 && golem.getCropType() == CropType.WHEAT && remainingRaw >= 9) {
+                    long bales = remainingRaw / 9;
+                    long added = addStacks(chestInv, hayBlockTemplate, bales);
+                    depositedRaw += added * 9;
+                    remainingRaw -= added * 9;
+                }
 
-            // Auto-Compactor I (Path C >= 2): 9 Wheat -> 1 Hay Bale
-            if (effC >= 2 && golem.getCropType() == CropType.WHEAT && remainingRaw >= 9) {
-                long bales = remainingRaw / 9;
-                long added = addStacks(chestInv, hayBlockTemplate, bales);
-                depositedRaw += added * 9;
-                remainingRaw -= added * 9;
-            }
-
-            // Deposit remaining raw items into chest
-            if (remainingRaw > 0) {
-                long added = addStacks(chestInv, rawTemplates.get(golem.getCropType()), remainingRaw);
-                depositedRaw += added;
-                remainingRaw -= added;
+                // Deposit remaining raw items into chest
+                if (remainingRaw > 0) {
+                    long added = addStacks(chestInv, rawTemplates.get(golem.getCropType()), remainingRaw);
+                    depositedRaw += added;
+                    remainingRaw -= added;
+                }
             }
         }
 
@@ -308,7 +310,7 @@ public final class ChestManager {
         meta.displayName(Component.text("Condensed " + nice, TextColor.fromHexString("#F6C177"))
                 .decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(
-                Component.text("160x " + nice, TextColor.fromHexString("#A89F96"))
+                Component.text(SUPER_COMPACT_RATIO + "x " + nice, TextColor.fromHexString("#A89F96"))
                         .decoration(TextDecoration.ITALIC, false)
         ));
         meta.addEnchant(Enchantment.LUCK_OF_THE_SEA, 1, true);

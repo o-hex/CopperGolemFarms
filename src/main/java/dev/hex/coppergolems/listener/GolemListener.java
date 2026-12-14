@@ -7,6 +7,7 @@ import dev.hex.coppergolems.model.GolemData;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.util.MessageManager;
 import dev.hex.coppergolems.util.TextUtil;
+import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.Chest;
@@ -22,6 +23,7 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockGrowEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
@@ -193,6 +195,26 @@ public final class GolemListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockPlace(BlockPlaceEvent event) {
         golemManager.onBlockChanged(event.getBlock(), true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBlockGrow(BlockGrowEvent event) {
+        Material newType = event.getNewState().getType();
+        Block block = event.getBlock();
+        if (newType == Material.BAMBOO || newType == Material.SUGAR_CANE || newType == Material.CACTUS) {
+            // Cap stalk crops at 2 blocks tall inside any Copper Golem's plot
+            if (block.getRelative(0, -1, 0).getType() == newType
+                    && block.getRelative(0, -2, 0).getType() == newType
+                    && golemManager.isInsideAnyHarvesterPlot(block)) {
+                event.setCancelled(true);
+            }
+            return;
+        }
+        if (newType == Material.MELON || newType == Material.PUMPKIN
+                || newType == Material.ATTACHED_MELON_STEM || newType == Material.ATTACHED_PUMPKIN_STEM) {
+            // Trigger debounced rescan when a melon/pumpkin grows and attaches a stem
+            golemManager.onBlockChanged(block, false);
+        }
     }
 
     private Optional<GolemData> findGolemForHolder(InventoryHolder holder) {

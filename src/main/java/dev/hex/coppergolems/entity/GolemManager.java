@@ -26,6 +26,7 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.block.Chest;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.block.data.Ageable;
+import org.bukkit.block.data.Directional;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import org.bukkit.entity.CopperGolem;
@@ -523,6 +524,22 @@ public final class GolemManager {
         return getGolemByEntity(entity).isPresent();
     }
 
+    public boolean isInsideAnyHarvesterPlot(Block block) {
+        String worldName = block.getWorld().getName();
+        int bx = block.getX();
+        int by = block.getY();
+        int bz = block.getZ();
+        for (UUID id : spatialIndex.getCandidatesAtBlock(worldName, bx, bz)) {
+            GolemData g = golemsById.get(id);
+            if (g == null || g.isSupport()) continue;
+            int vy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(g.getEffectiveB())) + 2;
+            if (g.containsBlock(worldName, bx, by, bz, vy)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void persist(GolemData golem) {
         updateDisplay(golem);
         repository.saveAsync(golem);
@@ -665,8 +682,15 @@ public final class GolemManager {
                     int by = golem.getY() + random.nextInt(vy * 2 + 1) - vy;
                     Block target = world.getBlockAt(bx, by, bz);
                     if (target.getType() == expected) {
+                        if (golem.getCropType().isStalkCrop() && target.getRelative(0, -1, 0).getType() == expected) {
+                            continue; // Always target the base stalk block
+                        }
                         boolean isAgeableCrop = golem.getCropType().isAgeableCrop() && target.getBlockData() instanceof Ageable;
-                        Location targetCenter = target.getLocation().add(0.5, 0.6, 0.5);
+                        Block visualBlock = target;
+                        if (golem.getCropType().isAttachedStemCrop() && target.getBlockData() instanceof Directional dir) {
+                            visualBlock = target.getRelative(dir.getFacing());
+                        }
+                        Location targetCenter = visualBlock.getLocation().add(0.5, 0.6, 0.5);
                         faceTarget(entity, targetCenter, true);
 
                         boolean isHarvest;
@@ -693,23 +717,66 @@ public final class GolemManager {
                                 world.playSound(targetCenter, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
                                 world.spawnParticle(Particle.HAPPY_VILLAGER, targetCenter, 8, 0.3, 0.25, 0.3, 0.05);
                             }
-                        } else {
-                            isHarvest = !golem.getCropType().isBonemealable() || random.nextBoolean();
-                            if (entity instanceof CopperGolem cg) {
-                                cg.setGolemState(CopperGolem.State.GETTING_ITEM);
-                                if (cg.getEquipment() != null) {
-                                    Material held = isHarvest ? golem.getCropType().getDropMaterial() : Material.BONE_MEAL;
-                                    cg.getEquipment().setItemInMainHand(new ItemStack(held));
+                        } else if (golem.getCropType().isStalkCrop()) {
+                            Block above = target.getRelative(0, 1, 0);
+                            if (above.getType() == expected) {
+                                // Height >= 2: chop the top block (and any taller blocks above it)
+                                isHarvest = true;
+                                var oldData = above.getBlockData();
+                                Location chopCenter = above.getLocation().add(0.5, 0.5, 0.5);
+                                Block cursor = above;
+                                while (cursor.getType() == expected) {
+                                    cursor.setType(Material.AIR, false);
+                                    cursor = cursor.getRelative(0, 1, 0);
                                 }
-                            }
-                            if (isHarvest) {
+                                if (entity instanceof CopperGolem cg) {
+                                    cg.setGolemState(CopperGolem.State.GETTING_ITEM);
+                                    if (cg.getEquipment() != null) {
+                                        cg.getEquipment().setItemInMainHand(new ItemStack(golem.getCropType().getDropMaterial()));
+                                    }
+                                }
+                                world.playSound(chopCenter, Sound.BLOCK_CROP_BREAK, 0.45f, 1.1f);
+                                world.spawnParticle(Particle.BLOCK, chopCenter, 12, 0.3, 0.25, 0.3, 0.1, oldData);
+                                world.spawnParticle(Particle.SWEEP_ATTACK, chopCenter.clone().add(0, 0.15, 0), 1, 0, 0, 0, 0);
+                            } else if (above.getType().isAir()) {
+                                // Height 1 with room above: grow to height 2
+                                isHarvest = false;
+                                above.setType(expected, false);
+                                Location growCenter = above.getLocation().add(0.5, 0.5, 0.5);
+                                if (entity instanceof CopperGolem cg) {
+                                    cg.setGolemState(CopperGolem.State.GETTING_ITEM);
+                                    if (cg.getEquipment() != null) {
+                                        Material held = golem.getCropType().isBonemealable() ? Material.BONE_MEAL : golem.getCropType().getDropMaterial();
+                                        cg.getEquipment().setItemInMainHand(new ItemStack(held));
+                                    }
+                                }
+                                world.playSound(growCenter, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
+                                world.spawnParticle(Particle.HAPPY_VILLAGER, growCenter, 8, 0.3, 0.25, 0.3, 0.05);
+                            } else {
+                                // Tight ceiling: fallback harvest particles on base block
+                                isHarvest = true;
+                                if (entity instanceof CopperGolem cg) {
+                                    cg.setGolemState(CopperGolem.State.GETTING_ITEM);
+                                    if (cg.getEquipment() != null) {
+                                        cg.getEquipment().setItemInMainHand(new ItemStack(golem.getCropType().getDropMaterial()));
+                                    }
+                                }
                                 world.playSound(targetCenter, Sound.BLOCK_CROP_BREAK, 0.45f, 1.1f);
                                 world.spawnParticle(Particle.BLOCK, targetCenter, 12, 0.3, 0.25, 0.3, 0.1, target.getBlockData());
                                 world.spawnParticle(Particle.SWEEP_ATTACK, targetCenter.clone().add(0, 0.15, 0), 1, 0, 0, 0, 0);
-                            } else {
-                                world.playSound(targetCenter, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
-                                world.spawnParticle(Particle.HAPPY_VILLAGER, targetCenter, 8, 0.3, 0.25, 0.3, 0.05);
                             }
+                        } else {
+                            // Attached stem fruit crops (MELON / PUMPKIN): harvest particles on fruit without breaking it
+                            isHarvest = true;
+                            if (entity instanceof CopperGolem cg) {
+                                cg.setGolemState(CopperGolem.State.GETTING_ITEM);
+                                if (cg.getEquipment() != null) {
+                                    cg.getEquipment().setItemInMainHand(new ItemStack(golem.getCropType().getDropMaterial()));
+                                }
+                            }
+                            world.playSound(targetCenter, Sound.BLOCK_CROP_BREAK, 0.45f, 1.1f);
+                            world.spawnParticle(Particle.BLOCK, targetCenter, 12, 0.3, 0.25, 0.3, 0.1, visualBlock.getBlockData());
+                            world.spawnParticle(Particle.SWEEP_ATTACK, targetCenter.clone().add(0, 0.15, 0), 1, 0, 0, 0, 0);
                         }
 
                         // 1 second later: deposit into chest ONLY on harvest AND when chest has room

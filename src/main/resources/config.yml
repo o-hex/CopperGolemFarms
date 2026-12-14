@@ -51,10 +51,10 @@ crops:
     drop: CACTUS
     base-rate-per-tile: 0.08
   MELON:
-    block: MELON
+    block: ATTACHED_MELON_STEM
     drop: MELON_SLICE
     base-rate-per-tile: 0.14
   PUMPKIN:
-    block: PUMPKIN
+    block: ATTACHED_PUMPKIN_STEM
     drop: PUMPKIN
     base-rate-per-tile: 0.06

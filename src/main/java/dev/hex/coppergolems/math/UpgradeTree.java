@@ -18,9 +18,9 @@ public final class UpgradeTree {
             OVERLAP_WEIGHT_CACHE[n] = n <= 1 ? 1.0 : 1.0 / Math.pow(n, 1.25);
         }
         for (int a = 0; a < SPEED_MULT_CACHE.length; a++) {
-            double base = 1.0 + 0.35 * a;
+            double base = 1.0 + 0.45 * a;
             if (a > 2) {
-                base += 0.25 * Math.pow(a - 2, 1.45);
+                base += 0.65 * Math.pow(a - 2, 1.55);
             }
             SPEED_MULT_CACHE[a] = base;
         }
@@ -81,11 +81,11 @@ public final class UpgradeTree {
      */
     public static int cropCostForNextLevel(int currentLevel) {
         return switch (currentLevel + 1) {
-            case 1 -> 64;     // 1 stack
-            case 2 -> 192;    // 3 stacks
-            case 3 -> 512;    // 8 stacks
-            case 4 -> 1024;   // 16 stacks
-            case 5 -> 2048;   // 32 stacks
+            case 1 -> 256;     // 4 stacks
+            case 2 -> 1024;    // 16 stacks
+            case 3 -> 6400;    // 100 stacks
+            case 4 -> 32000;   // 500 stacks
+            case 5 -> 160000;  // 2,500 stacks
             default -> Integer.MAX_VALUE;
         };
     }
@@ -95,8 +95,8 @@ public final class UpgradeTree {
      */
     public static long shardCostForNextLevel(int currentLevel) {
         return switch (currentLevel + 1) {
-            case 4 -> 50L;
-            case 5 -> 200L;
+            case 4 -> 35L;
+            case 5 -> 100L;
             default -> 0L;
         };
     }
@@ -123,9 +123,9 @@ public final class UpgradeTree {
         if (clamped < SPEED_MULT_CACHE.length) {
             return SPEED_MULT_CACHE[clamped];
         }
-        double base = 1.0 + 0.35 * clamped;
+        double base = 1.0 + 0.45 * clamped;
         if (clamped > 2) {
-            base += 0.25 * Math.pow(clamped - 2, 1.45);
+            base += 0.65 * Math.pow(clamped - 2, 1.55);
         }
         return base;
     }
@@ -141,14 +141,14 @@ public final class UpgradeTree {
      * Path B (Plot Mastery) tile yield multiplier.
      */
     public static double tileYieldMultiplier(int effB) {
-        return 1.0 + 0.12 * Math.max(0, effB);
+        return 1.0 + 0.08 * Math.max(0, effB);
     }
 
     /**
-     * Vertical range unlocked at Shard breakthroughs: T0-3 -> ±1 Y, T4 -> ±2 Y, T5+ -> ±4 Y.
+     * Vertical range unlocked at Shard breakthroughs: T0-3 -> ±1 Y, T4 -> ±2 Y, T5+ -> ±3 Y.
      */
     public static int cropVerticalRange(int effB) {
-        if (effB >= 5) return 4;
+        if (effB >= 5) return 3;
         if (effB >= 4) return 2;
         return 1;
     }

@@ -224,7 +224,7 @@ class CoreMechanicsTest {
         assertTrue(idx.getCandidatesInBox("world", -5, 5, -5, 5).contains(id1));
         assertFalse(idx.getCandidatesInBox("world", -5, 5, -5, 5).contains(id2));
         assertEquals(1.0 / Math.pow(4, 1.25), UpgradeTree.overlapTileWeight(4), 1e-12);
-        assertEquals(2.30, UpgradeTree.speedMultiplier(3), 1e-12);
+        assertEquals(3.00, UpgradeTree.speedMultiplier(3), 1e-12);
     }
 
     @Test

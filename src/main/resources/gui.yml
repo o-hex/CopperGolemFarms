@@ -102,24 +102,24 @@ tracks:
       1: { name: "Harvest Speed I", desc: "Harvest speed: 1.35x" }
       2: { name: "Harvest Speed II", desc: "Harvest speed: 1.70x" }
       3: { name: "Harvest Speed III", desc: "Harvest speed: 2.30x" }
-      4: { name: "Harvest Speed IV", desc: "Harvest speed: 3.11x" }
-      5: { name: "Harvest Speed V", desc: "Harvest speed: 4.05x" }
-      oc: { name: "Overclock · Harvest Speed", desc: "+35% speed + bonus scaling per OC" }
+      4: { name: "Harvest Speed IV", desc: "Harvest speed: 4.70x" }
+      5: { name: "Harvest Speed V", desc: "Harvest speed: 6.82x" }
+      oc: { name: "Overclock · Harvest Speed", desc: "+45% speed + bonus scaling per OC" }
   B:
     title: "Plot Mastery"
     tiers:
-      1: { name: "Plot Mastery I", desc: "Range: 7x7 (±1 Y) · +12% tile yield" }
-      2: { name: "Plot Mastery II", desc: "Range: 9x9 (±1 Y) · +24% tile yield" }
-      3: { name: "Plot Mastery III", desc: "Range: 11x11 (±1 Y) · +36% tile yield" }
-      4: { name: "Plot Mastery IV", desc: "Range: 13x13 (±2 Y) · +48% tile yield" }
-      5: { name: "Plot Mastery V", desc: "Range: 13x13 (±4 Y) · +60% tile yield" }
-      oc: { name: "Overclock · Plot Mastery", desc: "+12% tile yield per OC" }
+      1: { name: "Plot Mastery I", desc: "Range: 7x7 (±1 Y) · +8% tile yield" }
+      2: { name: "Plot Mastery II", desc: "Range: 9x9 (±1 Y) · +16% tile yield" }
+      3: { name: "Plot Mastery III", desc: "Range: 11x11 (±1 Y) · +24% tile yield" }
+      4: { name: "Plot Mastery IV", desc: "Range: 13x13 (±2 Y) · +32% tile yield" }
+      5: { name: "Plot Mastery V", desc: "Range: 13x13 (±3 Y) · +40% tile yield" }
+      oc: { name: "Overclock · Plot Mastery", desc: "+8% tile yield per OC" }
   C:
     title: "Logistics"
     tiers:
       1: { name: "Logistics I", desc: "Buffer: 12 slots · Chests 7x7 (±1 Y)" }
       2: { name: "Logistics II", desc: "Buffer: 15 slots · Chests 9x9 · Block Compactor (9x)" }
-      3: { name: "Logistics III", desc: "Buffer: 18 slots · Chests 11x11 · Super Compactor (160x)" }
+      3: { name: "Logistics III", desc: "Buffer: 18 slots · Chests 11x11 · Super Compactor (64x)" }
       4: { name: "Logistics IV", desc: "Buffer: 21 slots · Chests 13x13 (±2 Y)" }
-      5: { name: "Logistics V", desc: "Buffer: 24 slots · Chests 15x15 (±4 Y) · Overflow → Shards" }
+      5: { name: "Logistics V", desc: "Buffer: 24 slots · Chests 15x15 (±4 Y) · Overflow → Shards (25000:1)" }
       oc: { name: "Overclock · Logistics", desc: "+3 buffer slots per OC (max 24)" }

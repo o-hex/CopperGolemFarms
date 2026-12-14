@@ -205,6 +205,8 @@ public final class PlotScanner {
             oMaxZ[i] = o.getZ() + or;
         }
 
+        boolean stalkCrop = golem.getCropType().isStalkCrop();
+        int worldMinY = world.getMinHeight();
         int valid = 0;
         double effectiveTiles = 0.0;
 
@@ -227,6 +229,9 @@ public final class PlotScanner {
                         int rz = bz & 15;
                         for (int by = minY; by <= maxY; by++) {
                             if (chunk.getBlock(rx, by, rz).getType() == expectedCrop) {
+                                if (stalkCrop && by > worldMinY && chunk.getBlock(rx, by - 1, rz).getType() == expectedCrop) {
+                                    continue;
+                                }
                                 valid++;
                                 if (overlapCount == 0) {
                                     continue;
