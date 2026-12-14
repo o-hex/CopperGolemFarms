@@ -594,7 +594,7 @@ public final class GolemManager {
                 Location golemLoc = entity.getLocation();
                 if (isOc) {
                     int plumes = Math.min(3, golem.getTotalOverclocks());
-                    world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, golemLoc.getX(), golemLoc.getY() + 1.05, golemLoc.getZ(), plumes, 0.1, 0.04, 0.1, 0.025);
+                    world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, golemLoc.getX(), golemLoc.getY() + 1.05, golemLoc.getZ(), plumes, 0.04, 0.02, 0.04, 0.0);
                 }
                 if (isFull) {
                     world.spawnParticle(Particle.ANGRY_VILLAGER, golemLoc.getX(), golemLoc.getY() + 1.15, golemLoc.getZ(), 2, 0.22, 0.12, 0.22, 0);
