@@ -2,10 +2,10 @@ package dev.hex.coppergolems.model;
 
 import dev.hex.coppergolems.math.UpgradeTree;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class GolemData {
     public record ChestPos(int x, int y, int z) {
@@ -26,28 +26,28 @@ public final class GolemData {
     private final int y;
     private final int z;
 
-    private Role role;
-    private CropType cropType;
-    private int pathA;
-    private int pathB;
-    private int pathC;
-    private int ocA;
-    private int ocB;
-    private int ocC;
-    private int radius;
+    private volatile Role role;
+    private volatile CropType cropType;
+    private volatile int pathA;
+    private volatile int pathB;
+    private volatile int pathC;
+    private volatile int ocA;
+    private volatile int ocB;
+    private volatile int ocC;
+    private volatile int radius;
 
-    private final List<ChestPos> linkedChests = new ArrayList<>();
+    private final List<ChestPos> linkedChests = new CopyOnWriteArrayList<>();
 
-    private int validTiles;
-    private double overlapEfficiency = 1.0;
-    private double supportMultiplier = 1.0;
-    private double cachedRatePerSec;
-    private long lastFlushedMillis;
-    private double fractionalRemainder;
-    private int internalBufferCount;
-    private int overflowAccumulator;
+    private volatile int validTiles;
+    private volatile double overlapEfficiency = 1.0;
+    private volatile double supportMultiplier = 1.0;
+    private volatile double cachedRatePerSec;
+    private volatile long lastFlushedMillis;
+    private volatile double fractionalRemainder;
+    private volatile int internalBufferCount;
+    private volatile int overflowAccumulator;
 
-    private UUID entityUuid;
+    private volatile UUID entityUuid;
 
     public GolemData(
             UUID id,

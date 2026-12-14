@@ -3,14 +3,15 @@ package dev.hex.coppergolems.spatial;
 import dev.hex.coppergolems.math.UpgradeTree;
 import dev.hex.coppergolems.model.CropType;
 import dev.hex.coppergolems.model.GolemData;
+import dev.hex.coppergolems.util.SchedulerCompat;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 public final class PlotScanner {
@@ -22,7 +23,7 @@ public final class PlotScanner {
     private final SpatialIndex spatialIndex;
     private final Map<UUID, GolemData> golemsById;
     private final Consumer<GolemData> beforeScanCallback;
-    private final Map<UUID, BukkitTask> pendingRescans = new HashMap<>();
+    private final Map<UUID, SchedulerCompat.TaskHandle> pendingRescans = new ConcurrentHashMap<>();
 
     public PlotScanner(
             Plugin plugin,
@@ -59,24 +60,37 @@ public final class PlotScanner {
         if (!isRegistered(golem)) {
             return;
         }
+        World world = Bukkit.getWorld(golem.getWorldName());
+        if (world == null) {
+            return;
+        }
 
-        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            pendingRescans.remove(golemId);
+        final SchedulerCompat.TaskHandle[] holder = new SchedulerCompat.TaskHandle[1];
+        SchedulerCompat.TaskHandle task = SchedulerCompat.runAtRegionDelayed(
+                plugin,
+                world,
+                golem.getX() >> 4,
+                golem.getZ() >> 4,
+                () -> {
+                    pendingRescans.remove(golemId, holder[0]);
 
-            if (!isRegistered(golem)) {
-                return;
-            }
+                    if (!isRegistered(golem)) {
+                        return;
+                    }
 
-            if (beforeScanCallback != null && !golem.isSupport()) {
-                beforeScanCallback.accept(golem);
-            }
+                    if (beforeScanCallback != null && !golem.isSupport()) {
+                        beforeScanCallback.accept(golem);
+                    }
 
-            scanNow(golem);
+                    scanNow(golem);
 
-            if (onScanned != null && isRegistered(golem)) {
-                onScanned.accept(golem);
-            }
-        }, debounceTicks);
+                    if (onScanned != null && isRegistered(golem)) {
+                        onScanned.accept(golem);
+                    }
+                },
+                debounceTicks
+        );
+        holder[0] = task;
 
         pendingRescans.put(golemId, task);
     }
@@ -217,6 +231,9 @@ public final class PlotScanner {
             int xStart = Math.max(minX, cx << 4);
             int xEnd = Math.min(maxX, (cx << 4) + 15);
             for (int cz = minCz; cz <= maxCz; cz++) {
+                if (!SchedulerCompat.isOwnedByCurrentRegion(world, cx, cz)) {
+                    continue;
+                }
                 int zStart = Math.max(minZ, cz << 4);
                 int zEnd = Math.min(maxZ, (cz << 4) + 15);
                 Chunk chunk = world.getChunkAt(cx, cz);
@@ -274,7 +291,7 @@ public final class PlotScanner {
     }
 
     public void cancelAll() {
-        for (BukkitTask task : pendingRescans.values()) {
+        for (SchedulerCompat.TaskHandle task : pendingRescans.values()) {
             task.cancel();
         }
 
@@ -282,7 +299,7 @@ public final class PlotScanner {
     }
 
     public void cancelPendingScan(UUID golemId) {
-        BukkitTask task = pendingRescans.remove(golemId);
+        SchedulerCompat.TaskHandle task = pendingRescans.remove(golemId);
 
         if (task != null) {
             task.cancel();

@@ -3,13 +3,13 @@ package dev.hex.coppergolems.economy;
 import dev.hex.coppergolems.storage.GolemRepository;
 
 import java.sql.SQLException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class ShardManager {
     private final GolemRepository repository;
-    private final Map<UUID, Long> cache = new HashMap<>();
+    private final Map<UUID, Long> cache = new ConcurrentHashMap<>();
 
     public ShardManager(GolemRepository repository) {
         this.repository = repository;

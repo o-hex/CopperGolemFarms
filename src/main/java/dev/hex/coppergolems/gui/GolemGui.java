@@ -7,6 +7,7 @@ import dev.hex.coppergolems.math.UpgradeTree;
 import dev.hex.coppergolems.model.GolemData;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.util.MessageManager;
+import dev.hex.coppergolems.util.SchedulerCompat;
 import dev.hex.coppergolems.util.TextUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
@@ -15,6 +16,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
@@ -23,9 +25,9 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class GolemGui {
@@ -69,8 +71,8 @@ public final class GolemGui {
     private final MessageManager messages;
     private final GuiConfig guiConfig;
 
-    private final Map<UUID, UUID> activeViewers = new HashMap<>();
-    private BukkitTask liveRefreshTask;
+    private final Map<UUID, UUID> activeViewers = new ConcurrentHashMap<>();
+    private SchedulerCompat.TaskHandle liveRefreshTask;
     private ItemStack darkGlass;
 
     public GolemGui(
@@ -92,28 +94,48 @@ public final class GolemGui {
     }
 
     public void startLiveRefresh() {
-        liveRefreshTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        liveRefreshTask = SchedulerCompat.runGlobalTimer(plugin, () -> {
             if (activeViewers.isEmpty()) return;
-            long now = System.currentTimeMillis();
-            for (var entry : new ArrayList<>(activeViewers.entrySet())) {
+            for (var entry : activeViewers.entrySet()) {
                 UUID golemId = entry.getKey();
-                Player player = Bukkit.getPlayer(entry.getValue());
+                UUID playerId = entry.getValue();
+                Player player = Bukkit.getPlayer(playerId);
                 GolemData golem = golemManager.getGolemById(golemId);
                 if (player == null || !player.isOnline() || golem == null) {
-                    activeViewers.remove(golemId);
+                    activeViewers.remove(golemId, playerId);
                     continue;
                 }
-                Inventory top = player.getOpenInventory().getTopInventory();
-                if (top.getHolder() instanceof Holder h && h.getGolemId().equals(golemId)) {
-                    chestManager.flushToChest(golem, now, false);
-                    if (h.getScreen() == Screen.MAIN) {
-                        populateMain(top, player, golem);
-                    } else {
-                        populateBuffer(top, golem);
+                Runnable refreshPlayer = () -> {
+                    if (!player.isOnline() || golemManager.getGolemById(golemId) == null) {
+                        activeViewers.remove(golemId, playerId);
+                        return;
                     }
-                    golemManager.updateDisplay(golem);
+                    Inventory top = player.getOpenInventory().getTopInventory();
+                    if (top.getHolder() instanceof Holder h && h.getGolemId().equals(golemId)) {
+                        long now = System.currentTimeMillis();
+                        World world = Bukkit.getWorld(golem.getWorldName());
+                        if (world != null && SchedulerCompat.isOwnedByCurrentRegion(world, golem.getX() >> 4, golem.getZ() >> 4)) {
+                            chestManager.flushToChest(golem, now, false);
+                            golemManager.updateDisplay(golem);
+                        } else if (world != null) {
+                            SchedulerCompat.runAtRegion(plugin, world, golem.getX() >> 4, golem.getZ() >> 4, () -> {
+                                chestManager.flushToChest(golem, now, false);
+                                golemManager.updateDisplay(golem);
+                            });
+                        }
+                        if (h.getScreen() == Screen.MAIN) {
+                            populateMain(top, player, golem);
+                        } else {
+                            populateBuffer(top, golem);
+                        }
+                    } else {
+                        activeViewers.remove(golemId, playerId);
+                    }
+                };
+                if (SchedulerCompat.isFolia()) {
+                    SchedulerCompat.runAtEntity(plugin, player, refreshPlayer, () -> activeViewers.remove(golemId, playerId));
                 } else {
-                    activeViewers.remove(golemId);
+                    refreshPlayer.run();
                 }
             }
         }, 20L, 20L);
@@ -173,10 +195,14 @@ public final class GolemGui {
         UUID existingViewer = activeViewers.get(golem.getId());
         if (existingViewer != null && !existingViewer.equals(player.getUniqueId())) {
             Player other = Bukkit.getPlayer(existingViewer);
-            if (other != null && other.isOnline()
-                    && other.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
-                    && h.getGolemId().equals(golem.getId())) {
-                return true;
+            if (other != null && other.isOnline()) {
+                if (!SchedulerCompat.isOwnedByCurrentRegion(other)) {
+                    return true;
+                }
+                if (other.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
+                        && h.getGolemId().equals(golem.getId())) {
+                    return true;
+                }
             }
             activeViewers.remove(golem.getId(), existingViewer);
         }
@@ -187,10 +213,20 @@ public final class GolemGui {
         UUID viewerId = activeViewers.remove(golemId);
         if (viewerId != null) {
             Player viewer = Bukkit.getPlayer(viewerId);
-            if (viewer != null && viewer.isOnline()
-                    && viewer.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
-                    && h.getGolemId().equals(golemId)) {
-                viewer.closeInventory();
+            if (viewer != null && viewer.isOnline()) {
+                if (SchedulerCompat.isOwnedByCurrentRegion(viewer)) {
+                    if (viewer.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
+                            && h.getGolemId().equals(golemId)) {
+                        viewer.closeInventory();
+                    }
+                } else {
+                    SchedulerCompat.runAtEntity(plugin, viewer, () -> {
+                        if (viewer.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
+                                && h.getGolemId().equals(golemId)) {
+                            viewer.closeInventory();
+                        }
+                    }, null);
+                }
             }
         }
     }
@@ -209,7 +245,7 @@ public final class GolemGui {
     }
 
     public void onClose(Player player, UUID golemId) {
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        SchedulerCompat.runAtEntity(plugin, player, () -> {
             if (!player.isOnline()) {
                 activeViewers.remove(golemId, player.getUniqueId());
                 return;
@@ -218,7 +254,7 @@ public final class GolemGui {
             if (!(top.getHolder() instanceof Holder h && h.getGolemId().equals(golemId))) {
                 activeViewers.remove(golemId, player.getUniqueId());
             }
-        });
+        }, () -> activeViewers.remove(golemId, player.getUniqueId()));
     }
 
     private ItemStack getDarkGlass() {
@@ -703,15 +739,23 @@ public final class GolemGui {
     }
 
     private void applyUpgradeRescan(GolemData golem, UpgradeTree.Path path) {
-        switch (path) {
-            case B -> golemManager.updateRadiusAndRescan(golem);
-            case C -> golemManager.updateLogisticsAndRescan(golem);
-            case A -> {
-                golemManager.revalidateIfStale(golem);
-                if (golem.isSupport()) {
-                    golemManager.rescanNeighbors(golem);
+        World world = Bukkit.getWorld(golem.getWorldName());
+        Runnable work = () -> {
+            switch (path) {
+                case B -> golemManager.updateRadiusAndRescan(golem);
+                case C -> golemManager.updateLogisticsAndRescan(golem);
+                case A -> {
+                    golemManager.revalidateIfStale(golem);
+                    if (golem.isSupport()) {
+                        golemManager.rescanNeighbors(golem);
+                    }
                 }
             }
+        };
+        if (world == null || SchedulerCompat.isOwnedByCurrentRegion(world, golem.getX() >> 4, golem.getZ() >> 4)) {
+            work.run();
+        } else {
+            SchedulerCompat.runAtRegion(plugin, world, golem.getX() >> 4, golem.getZ() >> 4, work);
         }
     }
 

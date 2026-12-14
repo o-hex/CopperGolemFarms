@@ -17,14 +17,16 @@ import dev.hex.coppergolems.spatial.SpatialIndex;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.storage.GolemRepository;
 import dev.hex.coppergolems.util.MessageManager;
+import dev.hex.coppergolems.util.SchedulerCompat;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.sql.SQLException;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class CopperGolemFarmsPlugin extends JavaPlugin {
     private GolemRepository repository;
@@ -68,7 +70,7 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
 
         ShardManager shardManager = new ShardManager(repository);
         GlobalBoostManager globalBoostManager = new GlobalBoostManager();
-        Map<UUID, GolemData> golemsById = new HashMap<>();
+        Map<UUID, GolemData> golemsById = new ConcurrentHashMap<>();
         SpatialIndex spatialIndex = new SpatialIndex();
         plotScanner = new PlotScanner(
                 this,
@@ -97,6 +99,13 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         golemManager.setOnPickupCleanup(golemGui::forceClose);
 
         golemManager.loadAll();
+        for (Player p : getServer().getOnlinePlayers()) {
+            if (SchedulerCompat.isOwnedByCurrentRegion(p)) {
+                golemManager.updatePlayerPosition(p);
+            } else {
+                SchedulerCompat.runAtEntity(this, p, () -> golemManager.updatePlayerPosition(p), null);
+            }
+        }
         golemManager.startVisualLoop();
         chestManager.start();
         golemGui.startLiveRefresh();

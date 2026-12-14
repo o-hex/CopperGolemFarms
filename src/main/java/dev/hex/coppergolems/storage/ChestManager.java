@@ -6,6 +6,7 @@ import dev.hex.coppergolems.math.ProductionMath;
 import dev.hex.coppergolems.math.UpgradeTree;
 import dev.hex.coppergolems.model.CropType;
 import dev.hex.coppergolems.model.GolemData;
+import dev.hex.coppergolems.util.SchedulerCompat;
 import dev.hex.coppergolems.util.TextUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
@@ -26,9 +27,9 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
@@ -48,16 +49,16 @@ public final class ChestManager {
     private final NamespacedKey keyCondensedCrop;
 
     // chestKey -> Golem UUID
-    private final Map<String, UUID> chestToGolem = new HashMap<>();
+    private final Map<String, UUID> chestToGolem = new ConcurrentHashMap<>();
     // Currently open chests (Golem UUID -> viewing player UUIDs, and Player UUID -> Golem UUID)
-    private final Map<UUID, Set<UUID>> activeViewedGolems = new HashMap<>();
-    private final Map<UUID, UUID> playerToViewedGolem = new HashMap<>();
+    private final Map<UUID, Set<UUID>> activeViewedGolems = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> playerToViewedGolem = new ConcurrentHashMap<>();
     private final Map<UUID, GolemData> golemsById;
     private final EnumMap<CropType, ItemStack> condensedTemplates = new EnumMap<>(CropType.class);
     private final EnumMap<CropType, ItemStack> rawTemplates = new EnumMap<>(CropType.class);
     private final ItemStack hayBlockTemplate = new ItemStack(Material.HAY_BLOCK);
 
-    private BukkitTask trickleTask;
+    private SchedulerCompat.TaskHandle trickleTask;
 
     public ChestManager(
             Plugin plugin,
@@ -103,17 +104,28 @@ public final class ChestManager {
     }
 
     private void startTrickleLoop() {
-        trickleTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        trickleTask = SchedulerCompat.runGlobalTimer(plugin, () -> {
             if (activeViewedGolems.isEmpty()) {
                 return;
             }
-            long now = System.currentTimeMillis();
-            for (UUID golemId : new ArrayList<>(activeViewedGolems.keySet())) {
+            for (UUID golemId : activeViewedGolems.keySet()) {
                 GolemData golem = golemsById.get(golemId);
-                if (golem != null) {
-                    flushToChest(golem, now, false);
-                } else {
+                if (golem == null) {
                     activeViewedGolems.remove(golemId);
+                    continue;
+                }
+                World world = Bukkit.getWorld(golem.getWorldName());
+                if (world == null) continue;
+                if (SchedulerCompat.isFolia()) {
+                    SchedulerCompat.runAtRegion(
+                            plugin,
+                            world,
+                            golem.getX() >> 4,
+                            golem.getZ() >> 4,
+                            () -> flushToChest(golem, System.currentTimeMillis(), false)
+                    );
+                } else {
+                    flushToChest(golem, System.currentTimeMillis(), false);
                 }
             }
         }, trickleTicks, trickleTicks);
@@ -165,7 +177,7 @@ public final class ChestManager {
     public void onChestOpened(UUID playerId, GolemData golem) {
         onChestClosed(playerId);
         flushToChest(golem, System.currentTimeMillis(), true);
-        activeViewedGolems.computeIfAbsent(golem.getId(), k -> new HashSet<>()).add(playerId);
+        activeViewedGolems.computeIfAbsent(golem.getId(), k -> ConcurrentHashMap.newKeySet()).add(playerId);
         playerToViewedGolem.put(playerId, golem.getId());
     }
 
@@ -178,7 +190,20 @@ public final class ChestManager {
         });
         GolemData golem = golemsById.get(golemId);
         if (golem != null) {
-            flushToChest(golem, System.currentTimeMillis(), true);
+            World world = Bukkit.getWorld(golem.getWorldName());
+            if (world != null) {
+                if (SchedulerCompat.isOwnedByCurrentRegion(world, golem.getX() >> 4, golem.getZ() >> 4)) {
+                    flushToChest(golem, System.currentTimeMillis(), true);
+                } else {
+                    SchedulerCompat.runAtRegion(
+                            plugin,
+                            world,
+                            golem.getX() >> 4,
+                            golem.getZ() >> 4,
+                            () -> flushToChest(golem, System.currentTimeMillis(), true)
+                    );
+                }
+            }
         }
     }
 
@@ -189,86 +214,88 @@ public final class ChestManager {
         if (golem.isSupport()) {
             return 0;
         }
-        if (golem.getLastFlushedMillis() <= 0L) {
+        synchronized (golem) {
+            if (golem.getLastFlushedMillis() <= 0L) {
+                golem.setLastFlushedMillis(nowMillis);
+                if (persistNow) persistCallback.accept(golem);
+                return 0;
+            }
+            if (golem.getLastFlushedMillis() == nowMillis && golem.getInternalBufferCount() == 0) {
+                if (persistNow) persistCallback.accept(golem);
+                return 0;
+            }
+            long elapsed = globalBoostManager != null
+                    ? globalBoostManager.computeEffectiveElapsedMillis(golem.getLastFlushedMillis(), nowMillis)
+                    : Math.max(0L, nowMillis - golem.getLastFlushedMillis());
+            ProductionMath.ProductionResult res = ProductionMath.computeProduced(
+                    elapsed, golem.getCachedRatePerSec(), golem.getFractionalRemainder()
+            );
+
             golem.setLastFlushedMillis(nowMillis);
-            if (persistNow) persistCallback.accept(golem);
-            return 0;
-        }
-        if (golem.getLastFlushedMillis() == nowMillis && golem.getInternalBufferCount() == 0) {
-            if (persistNow) persistCallback.accept(golem);
-            return 0;
-        }
-        long elapsed = globalBoostManager != null
-                ? globalBoostManager.computeEffectiveElapsedMillis(golem.getLastFlushedMillis(), nowMillis)
-                : Math.max(0L, nowMillis - golem.getLastFlushedMillis());
-        ProductionMath.ProductionResult res = ProductionMath.computeProduced(
-                elapsed, golem.getCachedRatePerSec(), golem.getFractionalRemainder()
-        );
+            golem.setFractionalRemainder(res.newRemainder());
 
-        golem.setLastFlushedMillis(nowMillis);
-        golem.setFractionalRemainder(res.newRemainder());
-
-        long totalRaw = res.wholeItems() + golem.getInternalBufferCount();
-        if (totalRaw <= 0) {
-            if (persistNow) persistCallback.accept(golem);
-            return 0;
-        }
-
-        int effC = golem.getEffectiveC();
-        int maxBuf = getBufferMaxItems(golem);
-        long depositedRaw = 0;
-        long remainingRaw = totalRaw;
-
-        List<Inventory> chestInvs = resolveLinkedChestInventories(golem);
-        for (Inventory chestInv : chestInvs) {
-            if (remainingRaw <= 0) break;
-
-            // Super-Compactor (Path C >= 3): 160 raw -> 1 Condensed Crop
-            if (effC >= 3 && remainingRaw >= SUPER_COMPACT_RATIO) {
-                long condensedCount = remainingRaw / SUPER_COMPACT_RATIO;
-                long added = addStacks(chestInv, condensedTemplates.get(golem.getCropType()), condensedCount);
-                depositedRaw += added * SUPER_COMPACT_RATIO;
-                remainingRaw -= added * SUPER_COMPACT_RATIO;
+            long totalRaw = res.wholeItems() + golem.getInternalBufferCount();
+            if (totalRaw <= 0) {
+                if (persistNow) persistCallback.accept(golem);
+                return 0;
             }
 
-            // Auto-Compactor I (Path C >= 2): 9 Wheat -> 1 Hay Bale
-            if (effC >= 2 && golem.getCropType() == CropType.WHEAT && remainingRaw >= 9) {
-                long bales = remainingRaw / 9;
-                long added = addStacks(chestInv, hayBlockTemplate, bales);
-                depositedRaw += added * 9;
-                remainingRaw -= added * 9;
-            }
+            int effC = golem.getEffectiveC();
+            int maxBuf = getBufferMaxItems(golem);
+            long depositedRaw = 0;
+            long remainingRaw = totalRaw;
 
-            // Deposit remaining raw items into chest
-            if (remainingRaw > 0) {
-                long added = addStacks(chestInv, rawTemplates.get(golem.getCropType()), remainingRaw);
-                depositedRaw += added;
-                remainingRaw -= added;
-            }
-        }
+            List<Inventory> chestInvs = resolveLinkedChestInventories(golem);
+            for (Inventory chestInv : chestInvs) {
+                if (remainingRaw <= 0) break;
 
-        // Spill remainder into internal buffer without ever truncating existing items if maxBuf shrank from OC drop
-        int currentBuf = golem.getInternalBufferCount();
-        int effectiveCap = Math.max(maxBuf, currentBuf);
-        if (remainingRaw > effectiveCap) {
-            long overflow = remainingRaw - effectiveCap;
-            if (effC >= 5 && shardManager != null) {
-                long totalOverflow = overflow + golem.getOverflowAccumulator();
-                long earnedShards = totalOverflow / OVERFLOW_ITEMS_PER_SHARD;
-                golem.setOverflowAccumulator((int) (totalOverflow % OVERFLOW_ITEMS_PER_SHARD));
-                if (earnedShards > 0) {
-                    shardManager.addShards(golem.getOwnerUuid(), earnedShards);
+                // Super-Compactor (Path C >= 3): 160 raw -> 1 Condensed Crop
+                if (effC >= 3 && remainingRaw >= SUPER_COMPACT_RATIO) {
+                    long condensedCount = remainingRaw / SUPER_COMPACT_RATIO;
+                    long added = addStacks(chestInv, condensedTemplates.get(golem.getCropType()), condensedCount);
+                    depositedRaw += added * SUPER_COMPACT_RATIO;
+                    remainingRaw -= added * SUPER_COMPACT_RATIO;
+                }
+
+                // Auto-Compactor I (Path C >= 2): 9 Wheat -> 1 Hay Bale
+                if (effC >= 2 && golem.getCropType() == CropType.WHEAT && remainingRaw >= 9) {
+                    long bales = remainingRaw / 9;
+                    long added = addStacks(chestInv, hayBlockTemplate, bales);
+                    depositedRaw += added * 9;
+                    remainingRaw -= added * 9;
+                }
+
+                // Deposit remaining raw items into chest
+                if (remainingRaw > 0) {
+                    long added = addStacks(chestInv, rawTemplates.get(golem.getCropType()), remainingRaw);
+                    depositedRaw += added;
+                    remainingRaw -= added;
                 }
             }
-            golem.setInternalBufferCount(effectiveCap);
-        } else {
-            golem.setInternalBufferCount((int) remainingRaw);
-        }
 
-        if (persistNow) {
-            persistCallback.accept(golem);
+            // Spill remainder into internal buffer without ever truncating existing items if maxBuf shrank from OC drop
+            int currentBuf = golem.getInternalBufferCount();
+            int effectiveCap = Math.max(maxBuf, currentBuf);
+            if (remainingRaw > effectiveCap) {
+                long overflow = remainingRaw - effectiveCap;
+                if (effC >= 5 && shardManager != null) {
+                    long totalOverflow = overflow + golem.getOverflowAccumulator();
+                    long earnedShards = totalOverflow / OVERFLOW_ITEMS_PER_SHARD;
+                    golem.setOverflowAccumulator((int) (totalOverflow % OVERFLOW_ITEMS_PER_SHARD));
+                    if (earnedShards > 0) {
+                        shardManager.addShards(golem.getOwnerUuid(), earnedShards);
+                    }
+                }
+                golem.setInternalBufferCount(effectiveCap);
+            } else {
+                golem.setInternalBufferCount((int) remainingRaw);
+            }
+
+            if (persistNow) {
+                persistCallback.accept(golem);
+            }
+            return (int) Math.min(Integer.MAX_VALUE, depositedRaw);
         }
-        return (int) Math.min(Integer.MAX_VALUE, depositedRaw);
     }
 
     private static long addStacks(Inventory inv, ItemStack template, long count) {
@@ -350,6 +377,9 @@ public final class ChestManager {
         Material drop = golem.getCropType().getDropMaterial();
         int maxStack = drop.getMaxStackSize();
         for (GolemData.ChestPos pos : golem.getLinkedChests()) {
+            if (!SchedulerCompat.isOwnedByCurrentRegion(world, pos.x() >> 4, pos.z() >> 4)) {
+                continue;
+            }
             Block block = world.getBlockAt(pos.x(), pos.y(), pos.z());
             if (block.getState(false) instanceof Container container
                     && hasSpaceForRawDrop(container.getInventory(), drop, maxStack)) {
@@ -375,6 +405,9 @@ public final class ChestManager {
         List<Inventory> result = new ArrayList<>();
         Set<String> seenKeys = new HashSet<>();
         for (GolemData.ChestPos pos : golem.getLinkedChests()) {
+            if (!SchedulerCompat.isOwnedByCurrentRegion(world, pos.x() >> 4, pos.z() >> 4)) {
+                continue;
+            }
             Block block = world.getBlockAt(pos.x(), pos.y(), pos.z());
             if (block.getState(false) instanceof Container container) {
                 Inventory inv = container.getInventory();

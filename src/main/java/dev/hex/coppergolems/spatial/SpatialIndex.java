@@ -3,16 +3,17 @@ package dev.hex.coppergolems.spatial;
 import dev.hex.coppergolems.model.GolemData;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Chunk-keyed spatial index for O(1) lookup of Golems whose radius intersects a chunk.
+ * Thread-safe, chunk-keyed spatial index for O(1) lookup of Golems whose radius intersects a chunk.
  */
 public final class SpatialIndex {
     private record Bounds(String worldName, int minCx, int maxCx, int minCz, int maxCz) {}
 
-    private final Map<String, Map<Long, Set<UUID>>> worldChunkMap = new HashMap<>();
-    private final Map<UUID, Bounds> indexedBounds = new HashMap<>();
-    private int maxIndexedRadius;
+    private final Map<String, Map<Long, Set<UUID>>> worldChunkMap = new ConcurrentHashMap<>();
+    private final Map<UUID, Bounds> indexedBounds = new ConcurrentHashMap<>();
+    private volatile int maxIndexedRadius;
 
     public static long chunkKey(int chunkX, int chunkZ) {
         return (((long) chunkX) << 32) | (chunkZ & 0xFFFFFFFFL);
@@ -22,7 +23,7 @@ public final class SpatialIndex {
         return maxIndexedRadius;
     }
 
-    public void index(GolemData golem) {
+    public synchronized void index(GolemData golem) {
         remove(golem);
         int r = golem.getIndexRadius();
         if (r > maxIndexedRadius) {
@@ -33,16 +34,16 @@ public final class SpatialIndex {
         int minCz = (golem.getZ() - r) >> 4;
         int maxCz = (golem.getZ() + r) >> 4;
 
-        Map<Long, Set<UUID>> chunks = worldChunkMap.computeIfAbsent(golem.getWorldName(), k -> new HashMap<>());
+        Map<Long, Set<UUID>> chunks = worldChunkMap.computeIfAbsent(golem.getWorldName(), k -> new ConcurrentHashMap<>());
         for (int cx = minCx; cx <= maxCx; cx++) {
             for (int cz = minCz; cz <= maxCz; cz++) {
-                chunks.computeIfAbsent(chunkKey(cx, cz), k -> new HashSet<>()).add(golem.getId());
+                chunks.computeIfAbsent(chunkKey(cx, cz), k -> ConcurrentHashMap.newKeySet()).add(golem.getId());
             }
         }
         indexedBounds.put(golem.getId(), new Bounds(golem.getWorldName(), minCx, maxCx, minCz, maxCz));
     }
 
-    public void remove(GolemData golem) {
+    public synchronized void remove(GolemData golem) {
         Bounds prev = indexedBounds.remove(golem.getId());
         if (prev == null) return;
         Map<Long, Set<UUID>> chunks = worldChunkMap.get(prev.worldName());

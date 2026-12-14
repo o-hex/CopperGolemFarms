@@ -9,9 +9,8 @@ import dev.hex.coppergolems.spatial.SpatialIndex;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.storage.GolemRepository;
 import dev.hex.coppergolems.util.MessageManager;
+import dev.hex.coppergolems.util.SchedulerCompat;
 import dev.hex.coppergolems.util.TextUtil;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Color;
@@ -26,7 +25,7 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.block.Chest;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.block.data.Ageable;
-import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.util.Vector;
 import org.bukkit.entity.CopperGolem;
 import org.bukkit.entity.Display;
@@ -44,6 +43,8 @@ import org.bukkit.plugin.Plugin;
 
 import java.sql.SQLException;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 
 public final class GolemManager {
@@ -58,9 +59,12 @@ public final class GolemManager {
     private final ChestManager chestManager;
     private final ItemTemplateManager itemTemplates;
     private final MessageManager messages;
+    private record PlayerPos(String worldName, int cx, int cz, double x, double y, double z) {}
+
     private final Map<UUID, GolemData> golemsById;
-    private final Map<UUID, UUID> entityToGolem = new HashMap<>();
-    private final Map<UUID, UUID> golemToDisplay = new HashMap<>();
+    private final Map<UUID, UUID> entityToGolem = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> golemToDisplay = new ConcurrentHashMap<>();
+    private final Map<UUID, PlayerPos> playerPositions = new ConcurrentHashMap<>();
 
     private final NamespacedKey keyItemGolem;
     private final NamespacedKey keyItemRole;
@@ -78,8 +82,8 @@ public final class GolemManager {
     private volatile int defaultRadius;
     private volatile int verticalRadius;
     private final Random random = new Random();
-    private BukkitTask visualTask;
-    private BukkitTask ambientParticleTask;
+    private SchedulerCompat.TaskHandle visualTask;
+    private SchedulerCompat.TaskHandle ambientParticleTask;
     private Consumer<UUID> onPickupCleanup;
 
     public GolemManager(
@@ -123,19 +127,44 @@ public final class GolemManager {
         this.onPickupCleanup = onPickupCleanup;
     }
 
+    public void updatePlayerPosition(Player player) {
+        Location loc = player.getLocation();
+        playerPositions.put(player.getUniqueId(), new PlayerPos(
+                loc.getWorld().getName(),
+                loc.getBlockX() >> 4,
+                loc.getBlockZ() >> 4,
+                loc.getX(),
+                loc.getY(),
+                loc.getZ()
+        ));
+    }
+
+    public void removePlayerPosition(UUID playerId) {
+        playerPositions.remove(playerId);
+    }
+
     public void updateSettings(int defaultRadius, int verticalRadius) {
         this.defaultRadius = defaultRadius;
         this.verticalRadius = verticalRadius;
-        long now = System.currentTimeMillis();
         List<GolemData> snapshot = new ArrayList<>(golemsById.values());
         for (GolemData g : snapshot) {
-            chestManager.flushToChest(g, now, false);
             g.setRadius(UpgradeTree.workRadius(defaultRadius, g.getEffectiveB()));
             spatialIndex.index(g);
         }
         for (GolemData g : snapshot) {
-            plotScanner.scanNow(g);
-            persist(g);
+            World world = Bukkit.getWorld(g.getWorldName());
+            if (world == null) continue;
+            Runnable task = () -> {
+                if (!golemsById.containsKey(g.getId())) return;
+                chestManager.flushToChest(g, System.currentTimeMillis(), false);
+                plotScanner.scanNow(g);
+                persist(g);
+            };
+            if (SchedulerCompat.isOwnedByCurrentRegion(world, g.getX() >> 4, g.getZ() >> 4)) {
+                task.run();
+            } else {
+                SchedulerCompat.runAtRegion(plugin, world, g.getX() >> 4, g.getZ() >> 4, task);
+            }
         }
     }
 
@@ -169,47 +198,60 @@ public final class GolemManager {
     public void loadAll() {
         try {
             List<GolemData> loaded = repository.loadAll();
-            // Pass 1: register all golems & existing chest ownership before auto-linking
+            // Pass 1: register all golems & existing chest ownership in-memory before touching world/regions
             for (GolemData g : loaded) {
                 golemsById.put(g.getId(), g);
                 spatialIndex.index(g);
-                World world = Bukkit.getWorld(g.getWorldName());
-                if (world != null && !g.isSupport()) {
-                    for (GolemData.ChestPos pos : new ArrayList<>(g.getLinkedChests())) {
-                        Block chestBlock = world.getBlockAt(pos.x(), pos.y(), pos.z());
-                        if (!isValidStorageBlock(chestBlock)) {
-                            g.removeLinkedChest(pos.x(), pos.y(), pos.z());
-                        }
-                    }
-                }
                 chestManager.registerChestLink(g);
             }
-            // Pass 2: auto-link unassigned chests, flush offline production, scan & spawn entities
-            long now = System.currentTimeMillis();
-            for (GolemData g : loaded) {
-                World world = Bukkit.getWorld(g.getWorldName());
-                if (world != null) {
-                    if (!g.isSupport()) {
-                        autoLinkAdjacentChest(g);
-                        chestManager.registerChestLink(g);
-                        if (g.getLastFlushedMillis() > 0L) {
-                            chestManager.flushToChest(g, now, false);
-                        } else {
-                            g.setLastFlushedMillis(now);
-                        }
-                    }
-                    plotScanner.scanNow(g);
-                    if (world.isChunkLoaded(g.getX() >> 4, g.getZ() >> 4)) {
-                        ensureEntitySpawned(g);
+            // Pass 2: run synchronously on Bukkit/Paper, or per-region on Folia/Canvas
+            if (SchedulerCompat.isFolia()) {
+                for (GolemData g : loaded) {
+                    World world = Bukkit.getWorld(g.getWorldName());
+                    if (world != null) {
+                        SchedulerCompat.runAtRegion(plugin, world, g.getX() >> 4, g.getZ() >> 4, () -> initGolemOnRegion(g, world));
                     }
                 }
-                persist(g);
+                plugin.getLogger().info("Queued startup load for " + loaded.size() + " Copper Golems (Folia).");
+            } else {
+                for (GolemData g : loaded) {
+                    World world = Bukkit.getWorld(g.getWorldName());
+                    if (world != null) {
+                        initGolemOnRegion(g, world);
+                    }
+                }
+                repository.flushPendingSync();
+                plugin.getLogger().info("Loaded & self-healed " + loaded.size() + " Copper Golems.");
             }
-            repository.flushPendingSync();
-            plugin.getLogger().info("Loaded & self-healed " + loaded.size() + " Copper Golems.");
         } catch (SQLException e) {
             plugin.getLogger().severe("Failed to load Copper Golems: " + e.getMessage());
         }
+    }
+
+    private void initGolemOnRegion(GolemData g, World world) {
+        if (!golemsById.containsKey(g.getId())) return;
+        if (!g.isSupport()) {
+            for (GolemData.ChestPos pos : new ArrayList<>(g.getLinkedChests())) {
+                if (!SchedulerCompat.isOwnedByCurrentRegion(world, pos.x() >> 4, pos.z() >> 4)) continue;
+                Block chestBlock = world.getBlockAt(pos.x(), pos.y(), pos.z());
+                if (!isValidStorageBlock(chestBlock)) {
+                    chestManager.unregisterSingleChest(g, chestBlock);
+                }
+            }
+            autoLinkAdjacentChest(g);
+            chestManager.registerChestLink(g);
+            long now = System.currentTimeMillis();
+            if (g.getLastFlushedMillis() > 0L) {
+                chestManager.flushToChest(g, now, false);
+            } else {
+                g.setLastFlushedMillis(now);
+            }
+        }
+        plotScanner.scanNow(g);
+        if (world.isChunkLoaded(g.getX() >> 4, g.getZ() >> 4)) {
+            ensureEntitySpawned(g);
+        }
+        persist(g);
     }
 
     public GolemData getGolemById(UUID id) {
@@ -326,7 +368,11 @@ public final class GolemManager {
             entityToGolem.remove(golem.getEntityUuid());
             Entity ent = Bukkit.getEntity(golem.getEntityUuid());
             if (ent != null) {
-                ent.remove();
+                if (SchedulerCompat.isOwnedByCurrentRegion(ent)) {
+                    ent.remove();
+                } else {
+                    SchedulerCompat.runAtEntity(plugin, ent, ent::remove, null);
+                }
             }
         }
         removeDisplay(golem.getId());
@@ -387,11 +433,21 @@ public final class GolemManager {
             int maxDist = changed.getRadius() + other.getRadius() + 2;
             if (Math.abs(other.getX() - changed.getX()) <= maxDist
                     && Math.abs(other.getZ() - changed.getZ()) <= maxDist) {
-                if (!other.isSupport()) {
-                    chestManager.flushToChest(other, now, false);
+                World world = Bukkit.getWorld(other.getWorldName());
+                if (world == null) continue;
+                Runnable task = () -> {
+                    if (!golemsById.containsKey(other.getId())) return;
+                    if (!other.isSupport()) {
+                        chestManager.flushToChest(other, System.currentTimeMillis(), false);
+                    }
+                    plotScanner.scanNow(other);
+                    persist(other);
+                };
+                if (SchedulerCompat.isOwnedByCurrentRegion(world, other.getX() >> 4, other.getZ() >> 4)) {
+                    task.run();
+                } else {
+                    SchedulerCompat.runAtRegion(plugin, world, other.getX() >> 4, other.getZ() >> 4, task);
                 }
-                plotScanner.scanNow(other);
-                persist(other);
             }
         }
     }
@@ -411,7 +467,8 @@ public final class GolemManager {
         int maxZ = golem.getZ() + r + 1;
 
         for (int pulse = 0; pulse < 10; pulse++) {
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            long delay = pulse == 0 ? 1L : pulse * 20L;
+            SchedulerCompat.runAtEntityDelayed(plugin, player, () -> {
                 if (!player.isOnline() || !player.getWorld().equals(world) || !golemsById.containsKey(golem.getId())) return;
                 for (int x = minX; x <= maxX; x++) {
                     player.spawnParticle(particle, x, y, minZ, 1, 0, 0, 0, 0);
@@ -421,7 +478,7 @@ public final class GolemManager {
                     player.spawnParticle(particle, minX, y, z, 1, 0, 0, 0, 0);
                     player.spawnParticle(particle, maxX, y, z, 1, 0, 0, 0, 0);
                 }
-            }, pulse * 20L);
+            }, null, delay);
         }
     }
 
@@ -436,7 +493,7 @@ public final class GolemManager {
         if (owner.isPresent()) {
             return false;
         }
-        if (block.getState() instanceof Chest chest && chest.getInventory().getHolder() instanceof DoubleChest dc) {
+        if (block.getState(false) instanceof Chest chest && chest.getInventory().getHolder() instanceof DoubleChest dc) {
             if (dc.getLeftSide() instanceof Chest left) {
                 Optional<GolemData> leftOwner = chestManager.getGolemForChest(left.getBlock());
                 if (leftOwner.isPresent() && !leftOwner.get().getId().equals(self.getId())) {
@@ -464,7 +521,10 @@ public final class GolemManager {
                 for (int dz = -hr; dz <= hr; dz++) {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     if (golem.getLinkedChests().size() >= 16) return;
-                    Block rel = world.getBlockAt(golem.getX() + dx, golem.getY() + dy, golem.getZ() + dz);
+                    int cx = golem.getX() + dx;
+                    int cz = golem.getZ() + dz;
+                    if (!SchedulerCompat.isOwnedByCurrentRegion(world, cx >> 4, cz >> 4)) continue;
+                    Block rel = world.getBlockAt(cx, golem.getY() + dy, cz);
                     if (canLinkChestToGolem(rel, golem)) {
                         golem.addLinkedChest(rel.getX(), rel.getY(), rel.getZ());
                     }
@@ -528,32 +588,28 @@ public final class GolemManager {
         repository.saveAsync(golem);
     }
 
-    private static Map<String, Set<Long>> collectActivePlayerChunks() {
-        Collection<? extends Player> players = Bukkit.getOnlinePlayers();
-        if (players.isEmpty()) {
+    private Map<String, Set<Long>> collectActivePlayerChunks() {
+        if (playerPositions.isEmpty()) {
             return Collections.emptyMap();
         }
         Map<String, Set<Long>> map = new HashMap<>();
-        for (Player p : players) {
-            Location loc = p.getLocation();
-            int pcx = loc.getBlockX() >> 4;
-            int pcz = loc.getBlockZ() >> 4;
-            Set<Long> chunks = map.computeIfAbsent(p.getWorld().getName(), k -> new HashSet<>());
+        for (PlayerPos pos : playerPositions.values()) {
+            Set<Long> chunks = map.computeIfAbsent(pos.worldName(), k -> new HashSet<>());
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
-                    chunks.add(SpatialIndex.chunkKey(pcx + dx, pcz + dz));
+                    chunks.add(SpatialIndex.chunkKey(pos.cx() + dx, pos.cz() + dz));
                 }
             }
         }
         return map;
     }
 
-    private static boolean hasPlayerWithin16Blocks(World world, double gx, double gy, double gz) {
-        for (Player p : world.getPlayers()) {
-            Location pl = p.getLocation();
-            double dx = pl.getX() - gx;
-            double dy = pl.getY() - gy;
-            double dz = pl.getZ() - gz;
+    private boolean hasPlayerWithin16Blocks(String worldName, double gx, double gy, double gz) {
+        for (PlayerPos pos : playerPositions.values()) {
+            if (!pos.worldName().equals(worldName)) continue;
+            double dx = pos.x() - gx;
+            double dy = pos.y() - gy;
+            double dz = pos.z() - gz;
             if ((dx * dx + dy * dy + dz * dz) <= 256.0) {
                 return true;
             }
@@ -562,8 +618,8 @@ public final class GolemManager {
     }
 
     public void startVisualLoop() {
-        // Lightweight 0.5-second continuous ambient particle loop for nearby players
-        ambientParticleTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        // Lightweight 0.5-second continuous ambient particle loop (main thread on Bukkit/Paper, per-region on Folia/Canvas)
+        ambientParticleTask = SchedulerCompat.runGlobalTimer(plugin, () -> {
             Map<String, Set<Long>> activeChunks = collectActivePlayerChunks();
             if (activeChunks.isEmpty()) return;
 
@@ -573,9 +629,6 @@ public final class GolemManager {
                 if (worldChunks == null || !worldChunks.contains(SpatialIndex.chunkKey(golem.getX() >> 4, golem.getZ() >> 4))) {
                     continue;
                 }
-                World world = Bukkit.getWorld(golem.getWorldName());
-                if (world == null || !world.isChunkLoaded(golem.getX() >> 4, golem.getZ() >> 4)) continue;
-
                 boolean isOc = golem.getTotalOverclocks() > 0;
                 boolean canBeFull = !golem.isSupport() && golem.getEffectiveC() < 5;
                 if (!isOc && !canBeFull) continue;
@@ -583,26 +636,38 @@ public final class GolemManager {
                 double gx = golem.getX() + 0.5;
                 double gy = golem.getY();
                 double gz = golem.getZ() + 0.5;
-                if (!hasPlayerWithin16Blocks(world, gx, gy, gz)) continue;
+                if (!hasPlayerWithin16Blocks(golem.getWorldName(), gx, gy, gz)) continue;
 
-                boolean isFull = canBeFull && chestManager.isStorageFull(golem);
-                if (!isOc && !isFull) continue;
+                World world = Bukkit.getWorld(golem.getWorldName());
+                if (world == null) continue;
+                Runnable tickAmbient = () -> {
+                    if (!golemsById.containsKey(golem.getId()) || !world.isChunkLoaded(golem.getX() >> 4, golem.getZ() >> 4)) {
+                        return;
+                    }
+                    boolean isFull = canBeFull && chestManager.isStorageFull(golem);
+                    if (!isOc && !isFull) return;
 
-                Entity entity = Bukkit.getEntity(golem.getEntityUuid());
-                if (entity == null || entity.isDead()) continue;
+                    Entity entity = golem.getEntityUuid() != null ? Bukkit.getEntity(golem.getEntityUuid()) : null;
+                    if (entity == null || entity.isDead()) return;
 
-                Location golemLoc = entity.getLocation();
-                if (isOc) {
-                    int plumes = Math.min(3, golem.getTotalOverclocks());
-                    world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, golemLoc.getX(), golemLoc.getY() + 1.05, golemLoc.getZ(), plumes, 0.1, 0.04, 0.1, 0.025);
-                }
-                if (isFull) {
-                    world.spawnParticle(Particle.ANGRY_VILLAGER, golemLoc.getX(), golemLoc.getY() + 1.15, golemLoc.getZ(), 2, 0.22, 0.12, 0.22, 0);
+                    Location golemLoc = entity.getLocation();
+                    if (isOc) {
+                        int plumes = Math.min(3, golem.getTotalOverclocks());
+                        world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, golemLoc.getX(), golemLoc.getY() + 1.05, golemLoc.getZ(), plumes, 0.1, 0.04, 0.1, 0.025);
+                    }
+                    if (isFull) {
+                        world.spawnParticle(Particle.ANGRY_VILLAGER, golemLoc.getX(), golemLoc.getY() + 1.15, golemLoc.getZ(), 2, 0.22, 0.12, 0.22, 0);
+                    }
+                };
+                if (SchedulerCompat.isFolia()) {
+                    SchedulerCompat.runAtRegion(plugin, world, golem.getX() >> 4, golem.getZ() >> 4, tickAmbient);
+                } else {
+                    tickAmbient.run();
                 }
             }
         }, 10L, 10L);
 
-        visualTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        visualTask = SchedulerCompat.runGlobalTimer(plugin, () -> {
             Map<String, Set<Long>> activeChunks = collectActivePlayerChunks();
             if (activeChunks.isEmpty()) return;
 
@@ -611,142 +676,188 @@ public final class GolemManager {
                 if (worldChunks == null || !worldChunks.contains(SpatialIndex.chunkKey(golem.getX() >> 4, golem.getZ() >> 4))) {
                     continue;
                 }
-                World world = Bukkit.getWorld(golem.getWorldName());
-                if (world == null || !world.isChunkLoaded(golem.getX() >> 4, golem.getZ() >> 4)) continue;
-
                 double gx = golem.getX() + 0.5;
                 double gy = golem.getY();
                 double gz = golem.getZ() + 0.5;
-                if (!hasPlayerWithin16Blocks(world, gx, gy, gz)) continue;
+                if (!hasPlayerWithin16Blocks(golem.getWorldName(), gx, gy, gz)) continue;
 
-                Location anchorLoc = new Location(world, gx, gy, gz);
-                Entity entity = golem.getEntityUuid() != null ? Bukkit.getEntity(golem.getEntityUuid()) : null;
-                if (entity == null || entity.isDead()) {
-                    ensureEntitySpawned(golem);
-                    persist(golem);
-                    entity = golem.getEntityUuid() != null ? Bukkit.getEntity(golem.getEntityUuid()) : null;
-                    if (entity == null || entity.isDead()) continue;
-                } else if (entity.getLocation().distanceSquared(anchorLoc) > 0.25) {
-                    entity.teleport(anchorLoc);
+                World world = Bukkit.getWorld(golem.getWorldName());
+                if (world == null) continue;
+                if (SchedulerCompat.isFolia()) {
+                    SchedulerCompat.runAtRegion(plugin, world, golem.getX() >> 4, golem.getZ() >> 4, () ->
+                            tickGolemVisual(golem, world, gx, gy, gz)
+                    );
+                } else {
+                    tickGolemVisual(golem, world, gx, gy, gz);
                 }
-                Location golemLoc = entity.getLocation();
+            }
+        }, 80L, 80L);
+    }
 
-                // Refresh hologram live for nearby players (computing storageFull once)
-                if (!golem.isSupport()) {
-                    chestManager.flushToChest(golem, System.currentTimeMillis(), false);
-                }
-                boolean storageFull = !golem.isSupport() && chestManager.isStorageFull(golem);
-                updateDisplay(golem, storageFull);
+    private void tickGolemVisual(GolemData golem, World world, double gx, double gy, double gz) {
+        if (!golemsById.containsKey(golem.getId()) || !world.isChunkLoaded(golem.getX() >> 4, golem.getZ() >> 4)) {
+            return;
+        }
 
-                // Support Golems emit a gentle aura pulse instead of harvesting crops
-                if (golem.isSupport()) {
-                    world.spawnParticle(Particle.ELECTRIC_SPARK, golemLoc.getX(), golemLoc.getY() + 1.0, golemLoc.getZ(), 4, 0.25, 0.2, 0.25, 0.02);
-                    continue;
-                }
+        Location anchorLoc = new Location(world, gx, gy, gz);
+        Entity entity = golem.getEntityUuid() != null ? Bukkit.getEntity(golem.getEntityUuid()) : null;
+        if (entity == null || entity.isDead()) {
+            ensureEntitySpawned(golem);
+            persist(golem);
+            entity = golem.getEntityUuid() != null ? Bukkit.getEntity(golem.getEntityUuid()) : null;
+            if (entity == null || entity.isDead()) return;
+        } else if (entity.getLocation().distanceSquared(anchorLoc) > 0.25) {
+            SchedulerCompat.teleportEntity(entity, anchorLoc);
+        }
+        Location golemLoc = entity.getLocation();
 
-                // Idle visual cue when no valid crops
-                if (golem.getValidTiles() <= 0) {
-                    world.spawnParticle(Particle.SMOKE, golemLoc.getX(), golemLoc.getY() + 1.0, golemLoc.getZ(), 3, 0.15, 0.1, 0.15, 0.01);
-                    continue;
-                }
+        // Refresh hologram live for nearby players (computing storageFull once)
+        if (!golem.isSupport()) {
+            chestManager.flushToChest(golem, System.currentTimeMillis(), false);
+        }
+        boolean storageFull = !golem.isSupport() && chestManager.isStorageFull(golem);
+        updateDisplay(golem, storageFull);
 
-                // Pause harvest animation when storage is full (ambient loop handles ANGRY_VILLAGER particles)
-                if (storageFull) {
-                    continue;
-                }
+        // Support Golems emit a gentle aura pulse instead of harvesting crops
+        if (golem.isSupport()) {
+            world.spawnParticle(Particle.ELECTRIC_SPARK, golemLoc.getX(), golemLoc.getY() + 1.0, golemLoc.getZ(), 4, 0.25, 0.2, 0.25, 0.02);
+            return;
+        }
 
-                // Pick a random crop block in the plot and animate harvest/growth
-                Material expected = golem.getCropType().getCropBlock();
-                int r = golem.getRadius();
-                int vy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(golem.getEffectiveB()));
-                for (int attempt = 0; attempt < 6; attempt++) {
-                    int bx = golem.getX() + random.nextInt(r * 2 + 1) - r;
-                    int bz = golem.getZ() + random.nextInt(r * 2 + 1) - r;
-                    int by = golem.getY() + random.nextInt(vy * 2 + 1) - vy;
-                    Block target = world.getBlockAt(bx, by, bz);
-                    if (target.getType() == expected) {
-                        boolean isAgeableCrop = golem.getCropType().isAgeableCrop() && target.getBlockData() instanceof Ageable;
-                        Location targetCenter = target.getLocation().add(0.5, 0.6, 0.5);
-                        faceTarget(entity, targetCenter, true);
+        // Idle visual cue when no valid crops
+        if (golem.getValidTiles() <= 0) {
+            world.spawnParticle(Particle.SMOKE, golemLoc.getX(), golemLoc.getY() + 1.0, golemLoc.getZ(), 3, 0.15, 0.1, 0.15, 0.01);
+            return;
+        }
 
-                        boolean isHarvest;
-                        if (isAgeableCrop) {
-                            Ageable ageable = (Ageable) target.getBlockData();
-                            isHarvest = ageable.getAge() >= ageable.getMaximumAge();
-                            if (entity instanceof CopperGolem cg) {
-                                cg.setGolemState(CopperGolem.State.GETTING_ITEM);
-                                if (cg.getEquipment() != null) {
-                                    Material held = isHarvest ? golem.getCropType().getDropMaterial() : Material.BONE_MEAL;
-                                    cg.getEquipment().setItemInMainHand(new ItemStack(held));
+        // Pause harvest animation when storage is full (ambient loop handles ANGRY_VILLAGER particles)
+        if (storageFull) {
+            return;
+        }
+
+        // Pick a random crop block in the plot and animate harvest/growth
+        Material expected = golem.getCropType().getCropBlock();
+        int r = golem.getRadius();
+        int vy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(golem.getEffectiveB()));
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        for (int attempt = 0; attempt < 6; attempt++) {
+            int bx = golem.getX() + rng.nextInt(r * 2 + 1) - r;
+            int bz = golem.getZ() + rng.nextInt(r * 2 + 1) - r;
+            int by = golem.getY() + rng.nextInt(vy * 2 + 1) - vy;
+            if (!SchedulerCompat.isOwnedByCurrentRegion(world, bx >> 4, bz >> 4)) continue;
+            Block target = world.getBlockAt(bx, by, bz);
+            if (target.getType() == expected) {
+                boolean isAgeableCrop = golem.getCropType().isAgeableCrop() && target.getBlockData() instanceof Ageable;
+                Location targetCenter = target.getLocation().add(0.5, 0.6, 0.5);
+                faceTarget(entity, targetCenter, true);
+
+                boolean isHarvest;
+                if (isAgeableCrop) {
+                    Ageable ageable = (Ageable) target.getBlockData();
+                    isHarvest = ageable.getAge() >= ageable.getMaximumAge();
+                    if (entity instanceof CopperGolem cg) {
+                        cg.setGolemState(CopperGolem.State.GETTING_ITEM);
+                        if (cg.getEquipment() != null) {
+                            Material held = isHarvest ? golem.getCropType().getDropMaterial() : Material.BONE_MEAL;
+                            cg.getEquipment().setItemInMainHand(new ItemStack(held));
+                        }
+                    }
+                    if (isHarvest) {
+                        var oldData = target.getBlockData();
+                        ageable.setAge(0);
+                        target.setBlockData(ageable, false);
+                        world.playSound(targetCenter, Sound.BLOCK_CROP_BREAK, 0.45f, 1.1f);
+                        world.spawnParticle(Particle.BLOCK, targetCenter, 12, 0.3, 0.25, 0.3, 0.1, oldData);
+                        world.spawnParticle(Particle.SWEEP_ATTACK, targetCenter.clone().add(0, 0.15, 0), 1, 0, 0, 0, 0);
+                    } else {
+                        ageable.setAge(ageable.getAge() + 1);
+                        target.setBlockData(ageable, false);
+                        world.playSound(targetCenter, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
+                        world.spawnParticle(Particle.HAPPY_VILLAGER, targetCenter, 8, 0.3, 0.25, 0.3, 0.05);
+                    }
+                } else {
+                    isHarvest = !golem.getCropType().isBonemealable() || rng.nextBoolean();
+                    if (entity instanceof CopperGolem cg) {
+                        cg.setGolemState(CopperGolem.State.GETTING_ITEM);
+                        if (cg.getEquipment() != null) {
+                            Material held = isHarvest ? golem.getCropType().getDropMaterial() : Material.BONE_MEAL;
+                            cg.getEquipment().setItemInMainHand(new ItemStack(held));
+                        }
+                    }
+                    if (isHarvest) {
+                        BlockData oldData = target.getBlockData();
+                        boolean wholeFruit = golem.getCropType() == CropType.MELON || golem.getCropType() == CropType.PUMPKIN;
+                        Sound breakSound = wholeFruit ? Sound.BLOCK_WOOD_BREAK : Sound.BLOCK_CROP_BREAK;
+                        world.playSound(targetCenter, breakSound, 0.45f, 1.1f);
+                        world.spawnParticle(Particle.BLOCK, targetCenter, 12, 0.3, 0.25, 0.3, 0.1, oldData);
+                        world.spawnParticle(Particle.ITEM, targetCenter, 6, 0.2, 0.15, 0.2, 0.08, new ItemStack(golem.getCropType().getDropMaterial()));
+                        world.spawnParticle(Particle.SWEEP_ATTACK, targetCenter.clone().add(0, 0.15, 0), 1, 0, 0, 0, 0);
+
+                        if (wholeFruit) {
+                            Location blockLoc = target.getLocation();
+                            BlockData airData = Material.AIR.createBlockData();
+                            List<UUID> viewerIds = new ArrayList<>();
+                            for (Player p : world.getPlayers()) {
+                                if (p.getLocation().distanceSquared(targetCenter) <= 1024.0) {
+                                    p.sendBlockChange(blockLoc, airData);
+                                    viewerIds.add(p.getUniqueId());
                                 }
                             }
-                            if (isHarvest) {
-                                var oldData = target.getBlockData();
-                                ageable.setAge(0);
-                                target.setBlockData(ageable, false);
-                                world.playSound(targetCenter, Sound.BLOCK_CROP_BREAK, 0.45f, 1.1f);
-                                world.spawnParticle(Particle.BLOCK, targetCenter, 12, 0.3, 0.25, 0.3, 0.1, oldData);
-                                world.spawnParticle(Particle.SWEEP_ATTACK, targetCenter.clone().add(0, 0.15, 0), 1, 0, 0, 0, 0);
-                            } else {
-                                ageable.setAge(ageable.getAge() + 1);
-                                target.setBlockData(ageable, false);
-                                world.playSound(targetCenter, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
-                                world.spawnParticle(Particle.HAPPY_VILLAGER, targetCenter, 8, 0.3, 0.25, 0.3, 0.05);
-                            }
-                        } else {
-                            isHarvest = !golem.getCropType().isBonemealable() || random.nextBoolean();
-                            if (entity instanceof CopperGolem cg) {
-                                cg.setGolemState(CopperGolem.State.GETTING_ITEM);
-                                if (cg.getEquipment() != null) {
-                                    Material held = isHarvest ? golem.getCropType().getDropMaterial() : Material.BONE_MEAL;
-                                    cg.getEquipment().setItemInMainHand(new ItemStack(held));
-                                }
-                            }
-                            if (isHarvest) {
-                                world.playSound(targetCenter, Sound.BLOCK_CROP_BREAK, 0.45f, 1.1f);
-                                world.spawnParticle(Particle.BLOCK, targetCenter, 12, 0.3, 0.25, 0.3, 0.1, target.getBlockData());
-                                world.spawnParticle(Particle.SWEEP_ATTACK, targetCenter.clone().add(0, 0.15, 0), 1, 0, 0, 0, 0);
-                            } else {
-                                world.playSound(targetCenter, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
-                                world.spawnParticle(Particle.HAPPY_VILLAGER, targetCenter, 8, 0.3, 0.25, 0.3, 0.05);
+                            if (!viewerIds.isEmpty()) {
+                                SchedulerCompat.runAtRegionDelayed(plugin, world, blockLoc.getBlockX() >> 4, blockLoc.getBlockZ() >> 4, () -> {
+                                    Block current = world.getBlockAt(blockLoc);
+                                    BlockData actualData = current.getBlockData();
+                                    for (UUID pid : viewerIds) {
+                                        Player p = Bukkit.getPlayer(pid);
+                                        if (p != null && p.isOnline() && p.getWorld().equals(world)) {
+                                            p.sendBlockChange(blockLoc, actualData);
+                                        }
+                                    }
+                                    if (current.getType() == expected) {
+                                        world.spawnParticle(Particle.HAPPY_VILLAGER, targetCenter, 5, 0.25, 0.2, 0.25, 0.02);
+                                    }
+                                }, 30L);
                             }
                         }
+                    } else {
+                        world.playSound(targetCenter, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
+                        world.spawnParticle(Particle.HAPPY_VILLAGER, targetCenter, 8, 0.3, 0.25, 0.3, 0.05);
+                    }
+                }
 
-                        // 1 second later: deposit into chest ONLY on harvest AND when chest has room
-                        final Entity capturedEntity = entity;
-                        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                // 1 second later: deposit into chest ONLY on harvest AND when chest has room
+                final Entity capturedEntity = entity;
+                SchedulerCompat.runAtEntityDelayed(plugin, capturedEntity, () -> {
+                    if (capturedEntity.isDead()) return;
+                    Optional<Location> chestOpt = isHarvest ? chestManager.findFirstAvailableChestCenter(golem) : Optional.empty();
+                    if (chestOpt.isPresent()) {
+                        Location chestCenter = chestOpt.get();
+                        faceTarget(capturedEntity, chestCenter, false);
+                        Location chestTop = chestCenter.clone().add(0.0, 0.45, 0.0);
+                        world.spawnParticle(Particle.WAX_ON, chestTop, 6, 0.25, 0.15, 0.25, 0.05);
+                        world.playSound(chestTop, Sound.ENTITY_ITEM_PICKUP, 0.25f, 1.3f);
+                        if (capturedEntity instanceof CopperGolem cg) {
+                            cg.setGolemState(CopperGolem.State.DROPPING_ITEM);
+                        }
+                        SchedulerCompat.runAtEntityDelayed(plugin, capturedEntity, () -> {
                             if (capturedEntity.isDead()) return;
-                            Optional<Location> chestOpt = isHarvest ? chestManager.findFirstAvailableChestCenter(golem) : Optional.empty();
-                            if (chestOpt.isPresent()) {
-                                Location chestCenter = chestOpt.get();
-                                faceTarget(capturedEntity, chestCenter, false);
-                                Location chestTop = chestCenter.clone().add(0.0, 0.45, 0.0);
-                                world.spawnParticle(Particle.WAX_ON, chestTop, 6, 0.25, 0.15, 0.25, 0.05);
-                                world.playSound(chestTop, Sound.ENTITY_ITEM_PICKUP, 0.25f, 1.3f);
-                                if (capturedEntity instanceof CopperGolem cg) {
-                                    cg.setGolemState(CopperGolem.State.DROPPING_ITEM);
-                                }
-                                Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                                    if (capturedEntity.isDead()) return;
-                                    if (capturedEntity instanceof CopperGolem cg) {
-                                        if (cg.getEquipment() != null) {
-                                            cg.getEquipment().setItemInMainHand(null);
-                                        }
-                                        cg.setGolemState(CopperGolem.State.IDLE);
-                                    }
-                                }, 20L);
-                            } else if (capturedEntity instanceof CopperGolem cg) {
+                            if (capturedEntity instanceof CopperGolem cg) {
                                 if (cg.getEquipment() != null) {
                                     cg.getEquipment().setItemInMainHand(null);
                                 }
                                 cg.setGolemState(CopperGolem.State.IDLE);
                             }
-                        }, 20L);
-                        break;
+                        }, null, 20L);
+                    } else if (capturedEntity instanceof CopperGolem cg) {
+                        if (cg.getEquipment() != null) {
+                            cg.getEquipment().setItemInMainHand(null);
+                        }
+                        cg.setGolemState(CopperGolem.State.IDLE);
                     }
-                }
+                }, null, 20L);
+                break;
             }
-        }, 80L, 80L);
+        }
     }
 
     private static void faceTarget(Entity entity, Location target, boolean includePitch) {
@@ -902,7 +1013,11 @@ public final class GolemManager {
         if (displayId != null) {
             Entity ent = Bukkit.getEntity(displayId);
             if (ent != null) {
-                ent.remove();
+                if (SchedulerCompat.isOwnedByCurrentRegion(ent)) {
+                    ent.remove();
+                } else {
+                    SchedulerCompat.runAtEntity(plugin, ent, ent::remove, null);
+                }
             }
         }
     }
