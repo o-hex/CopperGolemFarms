@@ -7,12 +7,124 @@ import java.io.File;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class GolemRepository {
+    private static final String UPSERT_GOLEM_SQL = """
+            INSERT INTO golems (
+                id, owner_uuid, world_name, x, y, z, crop_type, tier,
+                path_a, path_b, path_c, oc_a, oc_b, oc_c, radius,
+                chest_x, chest_y, chest_z, valid_tiles, cached_rate_per_sec,
+                last_flushed_millis, fractional_remainder, internal_buffer_count, entity_uuid, role, linked_chests, overflow_accumulator
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                crop_type=excluded.crop_type,
+                tier=excluded.tier,
+                path_a=excluded.path_a,
+                path_b=excluded.path_b,
+                path_c=excluded.path_c,
+                oc_a=excluded.oc_a,
+                oc_b=excluded.oc_b,
+                oc_c=excluded.oc_c,
+                radius=excluded.radius,
+                chest_x=excluded.chest_x,
+                chest_y=excluded.chest_y,
+                chest_z=excluded.chest_z,
+                valid_tiles=excluded.valid_tiles,
+                cached_rate_per_sec=excluded.cached_rate_per_sec,
+                last_flushed_millis=excluded.last_flushed_millis,
+                fractional_remainder=excluded.fractional_remainder,
+                internal_buffer_count=excluded.internal_buffer_count,
+                entity_uuid=excluded.entity_uuid,
+                role=excluded.role,
+                linked_chests=excluded.linked_chests,
+                overflow_accumulator=excluded.overflow_accumulator
+            """;
+
+    private record GolemSnapshot(
+            UUID id,
+            UUID ownerUuid,
+            String worldName,
+            int x,
+            int y,
+            int z,
+            String cropType,
+            int tier,
+            int pathA,
+            int pathB,
+            int pathC,
+            int ocA,
+            int ocB,
+            int ocC,
+            int radius,
+            Integer chestX,
+            Integer chestY,
+            Integer chestZ,
+            int validTiles,
+            double cachedRatePerSec,
+            long lastFlushedMillis,
+            double fractionalRemainder,
+            int internalBufferCount,
+            String entityUuid,
+            String role,
+            String linkedChests,
+            int overflowAccumulator
+    ) {
+        static GolemSnapshot from(GolemData g) {
+            StringBuilder sb = new StringBuilder();
+            for (GolemData.ChestPos pos : g.getLinkedChests()) {
+                if (!sb.isEmpty()) sb.append(';');
+                sb.append(pos.x()).append(',').append(pos.y()).append(',').append(pos.z());
+            }
+            return new GolemSnapshot(
+                    g.getId(),
+                    g.getOwnerUuid(),
+                    g.getWorldName(),
+                    g.getX(),
+                    g.getY(),
+                    g.getZ(),
+                    g.getCropType().name(),
+                    g.getPathA() + g.getPathB() + g.getPathC(),
+                    g.getPathA(),
+                    g.getPathB(),
+                    g.getPathC(),
+                    g.getOcA(),
+                    g.getOcB(),
+                    g.getOcC(),
+                    g.getRadius(),
+                    g.getChestX(),
+                    g.getChestY(),
+                    g.getChestZ(),
+                    g.getValidTiles(),
+                    g.getCachedRatePerSec(),
+                    g.getLastFlushedMillis(),
+                    g.getFractionalRemainder(),
+                    g.getInternalBufferCount(),
+                    g.getEntityUuid() != null ? g.getEntityUuid().toString() : null,
+                    g.getRole().name(),
+                    sb.toString(),
+                    g.getOverflowAccumulator()
+            );
+        }
+    }
+
     private final File dbFile;
     private final String jdbcUrl;
+    private final Object dbLock = new Object();
+    private final ConcurrentHashMap<UUID, GolemSnapshot> pendingSaves = new ConcurrentHashMap<>();
+    private final Set<UUID> pendingDeletes = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<UUID, Long> pendingShards = new ConcurrentHashMap<>();
+    private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
+    private ExecutorService dbExecutor;
     private Connection connection;
+    private volatile boolean closed;
 
     public GolemRepository(File dbFile) {
         this.dbFile = dbFile;
@@ -25,6 +137,12 @@ public final class GolemRepository {
             parent.mkdirs();
         }
         connection = DriverManager.getConnection(jdbcUrl);
+        closed = false;
+        dbExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "CopperGolems-DB");
+            t.setDaemon(true);
+            return t;
+        });
         try (Statement st = connection.createStatement()) {
             st.execute("PRAGMA journal_mode=WAL;");
             st.execute("PRAGMA synchronous=NORMAL;");
@@ -85,23 +203,39 @@ public final class GolemRepository {
     }
 
     public long getShards(UUID playerUuid) throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement("SELECT balance FROM shards WHERE player_uuid = ?")) {
-            ps.setString(1, playerUuid.toString());
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getLong("balance") : 0L;
+        Long pending = pendingShards.get(playerUuid);
+        if (pending != null) {
+            return pending;
+        }
+        synchronized (dbLock) {
+            try (PreparedStatement ps = connection.prepareStatement("SELECT balance FROM shards WHERE player_uuid = ?")) {
+                ps.setString(1, playerUuid.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getLong("balance") : 0L;
+                }
             }
         }
     }
 
     public void setShards(UUID playerUuid, long balance) throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement("""
-            INSERT INTO shards (player_uuid, balance) VALUES (?, ?)
-            ON CONFLICT(player_uuid) DO UPDATE SET balance = excluded.balance
-            """)) {
-            ps.setString(1, playerUuid.toString());
-            ps.setLong(2, Math.max(0L, balance));
-            ps.executeUpdate();
+        long clamped = Math.max(0L, balance);
+        pendingShards.remove(playerUuid);
+        synchronized (dbLock) {
+            try (PreparedStatement ps = connection.prepareStatement("""
+                INSERT INTO shards (player_uuid, balance) VALUES (?, ?)
+                ON CONFLICT(player_uuid) DO UPDATE SET balance = excluded.balance
+                """)) {
+                ps.setString(1, playerUuid.toString());
+                ps.setLong(2, clamped);
+                ps.executeUpdate();
+            }
         }
+    }
+
+    public void setShardsAsync(UUID playerUuid, long balance) {
+        if (closed) return;
+        pendingShards.put(playerUuid, Math.max(0L, balance));
+        scheduleFlush();
     }
 
     public List<GolemData> loadAll() throws SQLException {
@@ -170,95 +304,187 @@ public final class GolemRepository {
     }
 
     public void save(GolemData g) throws SQLException {
-        String sql = """
-            INSERT INTO golems (
-                id, owner_uuid, world_name, x, y, z, crop_type, tier,
-                path_a, path_b, path_c, oc_a, oc_b, oc_c, radius,
-                chest_x, chest_y, chest_z, valid_tiles, cached_rate_per_sec,
-                last_flushed_millis, fractional_remainder, internal_buffer_count, entity_uuid, role, linked_chests, overflow_accumulator
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                crop_type=excluded.crop_type,
-                tier=excluded.tier,
-                path_a=excluded.path_a,
-                path_b=excluded.path_b,
-                path_c=excluded.path_c,
-                oc_a=excluded.oc_a,
-                oc_b=excluded.oc_b,
-                oc_c=excluded.oc_c,
-                radius=excluded.radius,
-                chest_x=excluded.chest_x,
-                chest_y=excluded.chest_y,
-                chest_z=excluded.chest_z,
-                valid_tiles=excluded.valid_tiles,
-                cached_rate_per_sec=excluded.cached_rate_per_sec,
-                last_flushed_millis=excluded.last_flushed_millis,
-                fractional_remainder=excluded.fractional_remainder,
-                internal_buffer_count=excluded.internal_buffer_count,
-                entity_uuid=excluded.entity_uuid,
-                role=excluded.role,
-                linked_chests=excluded.linked_chests,
-                overflow_accumulator=excluded.overflow_accumulator
-            """;
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setString(1, g.getId().toString());
-            ps.setString(2, g.getOwnerUuid().toString());
-            ps.setString(3, g.getWorldName());
-            ps.setInt(4, g.getX());
-            ps.setInt(5, g.getY());
-            ps.setInt(6, g.getZ());
-            ps.setString(7, g.getCropType().name());
-            ps.setInt(8, g.getPathA() + g.getPathB() + g.getPathC());
-            ps.setInt(9, g.getPathA());
-            ps.setInt(10, g.getPathB());
-            ps.setInt(11, g.getPathC());
-            ps.setInt(12, g.getOcA());
-            ps.setInt(13, g.getOcB());
-            ps.setInt(14, g.getOcC());
-            ps.setInt(15, g.getRadius());
-            if (g.hasLinkedChest()) {
-                ps.setInt(16, g.getChestX());
-                ps.setInt(17, g.getChestY());
-                ps.setInt(18, g.getChestZ());
-            } else {
-                ps.setNull(16, Types.INTEGER);
-                ps.setNull(17, Types.INTEGER);
-                ps.setNull(18, Types.INTEGER);
+        pendingDeletes.remove(g.getId());
+        pendingSaves.remove(g.getId());
+        GolemSnapshot snap = GolemSnapshot.from(g);
+        synchronized (dbLock) {
+            try (PreparedStatement ps = connection.prepareStatement(UPSERT_GOLEM_SQL)) {
+                bindSnapshot(ps, snap);
+                ps.executeUpdate();
             }
-            ps.setInt(19, g.getValidTiles());
-            ps.setDouble(20, g.getCachedRatePerSec());
-            ps.setLong(21, g.getLastFlushedMillis());
-            ps.setDouble(22, g.getFractionalRemainder());
-            ps.setInt(23, g.getInternalBufferCount());
-            if (g.getEntityUuid() != null) {
-                ps.setString(24, g.getEntityUuid().toString());
-            } else {
-                ps.setNull(24, Types.VARCHAR);
-            }
-            ps.setString(25, g.getRole().name());
-            StringBuilder sb = new StringBuilder();
-            for (GolemData.ChestPos pos : g.getLinkedChests()) {
-                if (!sb.isEmpty()) sb.append(';');
-                sb.append(pos.x()).append(',').append(pos.y()).append(',').append(pos.z());
-            }
-            ps.setString(26, sb.toString());
-            ps.setInt(27, g.getOverflowAccumulator());
-            ps.executeUpdate();
         }
+    }
+
+    public void saveAsync(GolemData g) {
+        if (closed) return;
+        pendingDeletes.remove(g.getId());
+        pendingSaves.put(g.getId(), GolemSnapshot.from(g));
+        scheduleFlush();
     }
 
     public void delete(UUID id) throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement("DELETE FROM golems WHERE id = ?")) {
-            ps.setString(1, id.toString());
-            ps.executeUpdate();
+        pendingSaves.remove(id);
+        pendingDeletes.remove(id);
+        synchronized (dbLock) {
+            try (PreparedStatement ps = connection.prepareStatement("DELETE FROM golems WHERE id = ?")) {
+                ps.setString(1, id.toString());
+                ps.executeUpdate();
+            }
         }
     }
 
-    public void close() {
-        if (connection != null) {
+    public void deleteAsync(UUID id) {
+        if (closed) return;
+        pendingSaves.remove(id);
+        pendingDeletes.add(id);
+        scheduleFlush();
+    }
+
+    private void scheduleFlush() {
+        if (closed || dbExecutor == null) return;
+        if (flushScheduled.compareAndSet(false, true)) {
+            dbExecutor.execute(this::drainQueue);
+        }
+    }
+
+    private void drainQueue() {
+        try {
+            flushPendingSync();
+        } finally {
+            flushScheduled.set(false);
+            if (!closed && (!pendingSaves.isEmpty() || !pendingDeletes.isEmpty() || !pendingShards.isEmpty())) {
+                scheduleFlush();
+            }
+        }
+    }
+
+    public void flushPendingSync() {
+        if (connection == null) return;
+        List<GolemSnapshot> saves = new ArrayList<>();
+        for (Map.Entry<UUID, GolemSnapshot> entry : pendingSaves.entrySet()) {
+            if (pendingSaves.remove(entry.getKey(), entry.getValue())) {
+                saves.add(entry.getValue());
+            }
+        }
+        List<UUID> deletes = new ArrayList<>();
+        for (UUID id : pendingDeletes) {
+            if (pendingDeletes.remove(id)) {
+                deletes.add(id);
+            }
+        }
+        List<Map.Entry<UUID, Long>> shards = new ArrayList<>();
+        for (Map.Entry<UUID, Long> entry : pendingShards.entrySet()) {
+            if (pendingShards.remove(entry.getKey(), entry.getValue())) {
+                shards.add(entry);
+            }
+        }
+        if (saves.isEmpty() && deletes.isEmpty() && shards.isEmpty()) {
+            return;
+        }
+        synchronized (dbLock) {
             try {
-                connection.close();
+                boolean prevAuto = connection.getAutoCommit();
+                connection.setAutoCommit(false);
+                try {
+                    if (!saves.isEmpty()) {
+                        try (PreparedStatement ps = connection.prepareStatement(UPSERT_GOLEM_SQL)) {
+                            for (GolemSnapshot snap : saves) {
+                                bindSnapshot(ps, snap);
+                                ps.addBatch();
+                            }
+                            ps.executeBatch();
+                        }
+                    }
+                    if (!deletes.isEmpty()) {
+                        try (PreparedStatement ps = connection.prepareStatement("DELETE FROM golems WHERE id = ?")) {
+                            for (UUID id : deletes) {
+                                ps.setString(1, id.toString());
+                                ps.addBatch();
+                            }
+                            ps.executeBatch();
+                        }
+                    }
+                    if (!shards.isEmpty()) {
+                        try (PreparedStatement ps = connection.prepareStatement("""
+                            INSERT INTO shards (player_uuid, balance) VALUES (?, ?)
+                            ON CONFLICT(player_uuid) DO UPDATE SET balance = excluded.balance
+                            """)) {
+                            for (var entry : shards) {
+                                ps.setString(1, entry.getKey().toString());
+                                ps.setLong(2, entry.getValue());
+                                ps.addBatch();
+                            }
+                            ps.executeBatch();
+                        }
+                    }
+                    connection.commit();
+                } catch (SQLException e) {
+                    try { connection.rollback(); } catch (SQLException ignored) {}
+                    e.printStackTrace();
+                } finally {
+                    connection.setAutoCommit(prevAuto);
+                }
             } catch (SQLException ignored) {}
+        }
+    }
+
+    private static void bindSnapshot(PreparedStatement ps, GolemSnapshot s) throws SQLException {
+        ps.setString(1, s.id().toString());
+        ps.setString(2, s.ownerUuid().toString());
+        ps.setString(3, s.worldName());
+        ps.setInt(4, s.x());
+        ps.setInt(5, s.y());
+        ps.setInt(6, s.z());
+        ps.setString(7, s.cropType());
+        ps.setInt(8, s.tier());
+        ps.setInt(9, s.pathA());
+        ps.setInt(10, s.pathB());
+        ps.setInt(11, s.pathC());
+        ps.setInt(12, s.ocA());
+        ps.setInt(13, s.ocB());
+        ps.setInt(14, s.ocC());
+        ps.setInt(15, s.radius());
+        if (s.chestX() != null && s.chestY() != null && s.chestZ() != null) {
+            ps.setInt(16, s.chestX());
+            ps.setInt(17, s.chestY());
+            ps.setInt(18, s.chestZ());
+        } else {
+            ps.setNull(16, Types.INTEGER);
+            ps.setNull(17, Types.INTEGER);
+            ps.setNull(18, Types.INTEGER);
+        }
+        ps.setInt(19, s.validTiles());
+        ps.setDouble(20, s.cachedRatePerSec());
+        ps.setLong(21, s.lastFlushedMillis());
+        ps.setDouble(22, s.fractionalRemainder());
+        ps.setInt(23, s.internalBufferCount());
+        if (s.entityUuid() != null) {
+            ps.setString(24, s.entityUuid());
+        } else {
+            ps.setNull(24, Types.VARCHAR);
+        }
+        ps.setString(25, s.role());
+        ps.setString(26, s.linkedChests());
+        ps.setInt(27, s.overflowAccumulator());
+    }
+
+    public void close() {
+        closed = true;
+        if (dbExecutor != null) {
+            dbExecutor.shutdown();
+            try {
+                dbExecutor.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        flushPendingSync();
+        synchronized (dbLock) {
+            if (connection != null) {
+                try {
+                    connection.close();
+                } catch (SQLException ignored) {}
+            }
         }
     }
 }

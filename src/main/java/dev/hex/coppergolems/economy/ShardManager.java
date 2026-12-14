@@ -30,9 +30,7 @@ public final class ShardManager {
         long current = getShards(playerUuid);
         long next = (Long.MAX_VALUE - current < amount) ? Long.MAX_VALUE : current + amount;
         cache.put(playerUuid, next);
-        try {
-            repository.setShards(playerUuid, next);
-        } catch (SQLException ignored) {}
+        repository.setShardsAsync(playerUuid, next);
     }
 
     public synchronized boolean spendShards(UUID playerUuid, long amount) {
@@ -41,9 +39,7 @@ public final class ShardManager {
         if (current < amount) return false;
         long next = current - amount;
         cache.put(playerUuid, next);
-        try {
-            repository.setShards(playerUuid, next);
-        } catch (SQLException ignored) {}
+        repository.setShardsAsync(playerUuid, next);
         return true;
     }
 }

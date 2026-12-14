@@ -175,15 +175,15 @@ public final class GolemListener implements Listener {
             chestManager.unregisterSingleChest(golem, block);
             golemManager.persist(golem);
         });
-        // Roll rare Prime Seed drop on manual player break of a fully grown vanilla crop
+        // Roll rare Prime Seed drop on manual player break of a mature/valid crop
         CustomSeedManager.cropFromBlockMaterial(block.getType()).ifPresent(crop -> {
-            if (block.getBlockData() instanceof Ageable ageable && ageable.getAge() >= ageable.getMaximumAge()) {
-                if (seedManager.rollDrop()) {
-                    block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.2, 0.5), seedManager.createSeed(crop, 1));
-                    Player p = event.getPlayer();
-                    p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.4f);
-                    messages.send(p, "seeds.rare-drop", Map.of("crop", TextUtil.formatCropName(crop)));
-                }
+            boolean mature = !crop.isAgeableCrop()
+                    || (block.getBlockData() instanceof Ageable ageable && ageable.getAge() >= ageable.getMaximumAge());
+            if (mature && seedManager.rollDrop()) {
+                block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.2, 0.5), seedManager.createSeed(crop, 1));
+                Player p = event.getPlayer();
+                p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.4f);
+                messages.send(p, "seeds.rare-drop", Map.of("crop", TextUtil.formatCropName(crop)));
             }
         });
 

@@ -53,6 +53,9 @@ public final class ChestManager {
     private final Map<UUID, Set<UUID>> activeViewedGolems = new HashMap<>();
     private final Map<UUID, UUID> playerToViewedGolem = new HashMap<>();
     private final Map<UUID, GolemData> golemsById;
+    private final EnumMap<CropType, ItemStack> condensedTemplates = new EnumMap<>(CropType.class);
+    private final EnumMap<CropType, ItemStack> rawTemplates = new EnumMap<>(CropType.class);
+    private final ItemStack hayBlockTemplate = new ItemStack(Material.HAY_BLOCK);
 
     private BukkitTask trickleTask;
 
@@ -73,6 +76,10 @@ public final class ChestManager {
         this.globalBoostManager = globalBoostManager;
         this.persistCallback = persistCallback;
         this.keyCondensedCrop = new NamespacedKey(plugin, "condensed_crop");
+        for (CropType crop : CropType.values()) {
+            this.rawTemplates.put(crop, new ItemStack(crop.getDropMaterial()));
+            this.condensedTemplates.put(crop, buildCondensedCrop(crop));
+        }
     }
 
     public void updateSettings(int baseBufferSlots, long trickleTicks) {
@@ -187,6 +194,10 @@ public final class ChestManager {
             if (persistNow) persistCallback.accept(golem);
             return 0;
         }
+        if (golem.getLastFlushedMillis() == nowMillis && golem.getInternalBufferCount() == 0) {
+            if (persistNow) persistCallback.accept(golem);
+            return 0;
+        }
         long elapsed = globalBoostManager != null
                 ? globalBoostManager.computeEffectiveElapsedMillis(golem.getLastFlushedMillis(), nowMillis)
                 : Math.max(0L, nowMillis - golem.getLastFlushedMillis());
@@ -215,7 +226,7 @@ public final class ChestManager {
             // Super-Compactor (Path C >= 3): 160 raw -> 1 Condensed Crop
             if (effC >= 3 && remainingRaw >= SUPER_COMPACT_RATIO) {
                 long condensedCount = remainingRaw / SUPER_COMPACT_RATIO;
-                long added = addStacks(chestInv, createCondensedCrop(golem.getCropType()), condensedCount);
+                long added = addStacks(chestInv, condensedTemplates.get(golem.getCropType()), condensedCount);
                 depositedRaw += added * SUPER_COMPACT_RATIO;
                 remainingRaw -= added * SUPER_COMPACT_RATIO;
             }
@@ -223,14 +234,14 @@ public final class ChestManager {
             // Auto-Compactor I (Path C >= 2): 9 Wheat -> 1 Hay Bale
             if (effC >= 2 && golem.getCropType() == CropType.WHEAT && remainingRaw >= 9) {
                 long bales = remainingRaw / 9;
-                long added = addStacks(chestInv, new ItemStack(Material.HAY_BLOCK), bales);
+                long added = addStacks(chestInv, hayBlockTemplate, bales);
                 depositedRaw += added * 9;
                 remainingRaw -= added * 9;
             }
 
             // Deposit remaining raw items into chest
             if (remainingRaw > 0) {
-                long added = addStacks(chestInv, new ItemStack(golem.getCropType().getDropMaterial()), remainingRaw);
+                long added = addStacks(chestInv, rawTemplates.get(golem.getCropType()), remainingRaw);
                 depositedRaw += added;
                 remainingRaw -= added;
             }
@@ -287,6 +298,10 @@ public final class ChestManager {
     }
 
     public ItemStack createCondensedCrop(CropType crop) {
+        return condensedTemplates.get(crop).clone();
+    }
+
+    private ItemStack buildCondensedCrop(CropType crop) {
         String nice = TextUtil.formatCropName(crop);
         ItemStack stack = new ItemStack(crop.getDropMaterial());
         ItemMeta meta = stack.getItemMeta();
@@ -336,7 +351,7 @@ public final class ChestManager {
         int maxStack = drop.getMaxStackSize();
         for (GolemData.ChestPos pos : golem.getLinkedChests()) {
             Block block = world.getBlockAt(pos.x(), pos.y(), pos.z());
-            if (block.getState() instanceof Container container
+            if (block.getState(false) instanceof Container container
                     && hasSpaceForRawDrop(container.getInventory(), drop, maxStack)) {
                 return Optional.of(new Location(world, pos.x() + 0.5, pos.y() + 0.6, pos.z() + 0.5));
             }
@@ -361,7 +376,7 @@ public final class ChestManager {
         Set<String> seenKeys = new HashSet<>();
         for (GolemData.ChestPos pos : golem.getLinkedChests()) {
             Block block = world.getBlockAt(pos.x(), pos.y(), pos.z());
-            if (block.getState() instanceof Container container) {
+            if (block.getState(false) instanceof Container container) {
                 Inventory inv = container.getInventory();
                 String invKey = canonicalInventoryKey(world.getName(), pos, inv);
                 if (seenKeys.add(invKey)) {

@@ -36,8 +36,7 @@ public final class TextUtil {
     }
 
     public static String formatCropName(CropType crop) {
-        String raw = crop.name().replace('_', ' ').toLowerCase(Locale.ROOT);
-        return Character.toUpperCase(raw.charAt(0)) + raw.substring(1);
+        return crop.getDisplayName();
     }
 
     public static TextColor cropColor(CropType crop) {
@@ -47,6 +46,11 @@ public final class TextUtil {
             case POTATO -> TextColor.fromHexString("#D4A373");
             case BEETROOT -> TextColor.fromHexString("#D95D67");
             case NETHER_WART -> TextColor.fromHexString("#C84B5B");
+            case BAMBOO -> TextColor.fromHexString("#7BC950");
+            case SUGAR_CANE -> TextColor.fromHexString("#8ED973");
+            case CACTUS -> TextColor.fromHexString("#4F9D69");
+            case MELON -> TextColor.fromHexString("#E05A5A");
+            case PUMPKIN -> TextColor.fromHexString("#E88A38");
         };
     }
 

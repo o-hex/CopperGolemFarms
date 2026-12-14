@@ -12,14 +12,22 @@ public final class SpatialIndex {
 
     private final Map<String, Map<Long, Set<UUID>>> worldChunkMap = new HashMap<>();
     private final Map<UUID, Bounds> indexedBounds = new HashMap<>();
+    private int maxIndexedRadius;
 
     public static long chunkKey(int chunkX, int chunkZ) {
         return (((long) chunkX) << 32) | (chunkZ & 0xFFFFFFFFL);
     }
 
+    public int getMaxIndexedRadius() {
+        return maxIndexedRadius;
+    }
+
     public void index(GolemData golem) {
         remove(golem);
         int r = golem.getIndexRadius();
+        if (r > maxIndexedRadius) {
+            maxIndexedRadius = r;
+        }
         int minCx = (golem.getX() - r) >> 4;
         int maxCx = (golem.getX() + r) >> 4;
         int minCz = (golem.getZ() - r) >> 4;
@@ -55,11 +63,39 @@ public final class SpatialIndex {
     }
 
     public Set<UUID> getCandidatesAtBlock(String worldName, int blockX, int blockZ) {
+        return getCandidatesAtChunk(worldName, blockX >> 4, blockZ >> 4);
+    }
+
+    public Set<UUID> getCandidatesAtChunk(String worldName, int chunkX, int chunkZ) {
         Map<Long, Set<UUID>> chunks = worldChunkMap.get(worldName);
         if (chunks == null) {
             return Collections.emptySet();
         }
-        Set<UUID> set = chunks.get(chunkKey(blockX >> 4, blockZ >> 4));
-        return set != null ? Collections.unmodifiableSet(new HashSet<>(set)) : Collections.emptySet();
+        Set<UUID> set = chunks.get(chunkKey(chunkX, chunkZ));
+        return set != null ? Collections.unmodifiableSet(set) : Collections.emptySet();
+    }
+
+    public Set<UUID> getCandidatesInBox(String worldName, int minX, int maxX, int minZ, int maxZ) {
+        Map<Long, Set<UUID>> chunks = worldChunkMap.get(worldName);
+        if (chunks == null || chunks.isEmpty()) {
+            return Collections.emptySet();
+        }
+        int minCx = minX >> 4;
+        int maxCx = maxX >> 4;
+        int minCz = minZ >> 4;
+        int maxCz = maxZ >> 4;
+        if (minCx == maxCx && minCz == maxCz) {
+            return getCandidatesAtChunk(worldName, minCx, minCz);
+        }
+        Set<UUID> result = new HashSet<>();
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                Set<UUID> set = chunks.get(chunkKey(cx, cz));
+                if (set != null) {
+                    result.addAll(set);
+                }
+            }
+        }
+        return result;
     }
 }

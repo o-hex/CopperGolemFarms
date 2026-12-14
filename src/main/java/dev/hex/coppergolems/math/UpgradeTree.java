@@ -10,6 +10,22 @@ public final class UpgradeTree {
     public static final int CROSS_CAP = 2;
     public static final int MAX_BASE_TOTAL = MAIN_CAP + CROSS_CAP; // 7 (e.g. 5-2-0)
 
+    private static final double[] OVERLAP_WEIGHT_CACHE = new double[65];
+    private static final double[] SPEED_MULT_CACHE = new double[33];
+
+    static {
+        for (int n = 0; n < OVERLAP_WEIGHT_CACHE.length; n++) {
+            OVERLAP_WEIGHT_CACHE[n] = n <= 1 ? 1.0 : 1.0 / Math.pow(n, 1.25);
+        }
+        for (int a = 0; a < SPEED_MULT_CACHE.length; a++) {
+            double base = 1.0 + 0.35 * a;
+            if (a > 2) {
+                base += 0.25 * Math.pow(a - 2, 1.45);
+            }
+            SPEED_MULT_CACHE[a] = base;
+        }
+    }
+
     public enum Path {
         A, // Harvest Speed
         B, // Plot Mastery (Radius & Tile Yield)
@@ -104,6 +120,9 @@ public final class UpgradeTree {
      */
     public static double speedMultiplier(int effA) {
         int clamped = Math.max(0, effA);
+        if (clamped < SPEED_MULT_CACHE.length) {
+            return SPEED_MULT_CACHE[clamped];
+        }
         double base = 1.0 + 0.35 * clamped;
         if (clamped > 2) {
             base += 0.25 * Math.pow(clamped - 2, 1.45);
@@ -215,6 +234,9 @@ public final class UpgradeTree {
      */
     public static double overlapTileWeight(int harvesterCount) {
         if (harvesterCount <= 1) return 1.0;
+        if (harvesterCount < OVERLAP_WEIGHT_CACHE.length) {
+            return OVERLAP_WEIGHT_CACHE[harvesterCount];
+        }
         return 1.0 / Math.pow(harvesterCount, 1.25);
     }
 
