@@ -246,6 +246,7 @@ public final class GolemManager {
     }
 
     public void pickupGolem(Player player, GolemData golem) {
+        plotScanner.cancelPendingScan(golem.getId());
         chestManager.flushToChest(golem, System.currentTimeMillis(), false);
         chestManager.unregisterChestLink(golem);
         spatialIndex.remove(golem);
