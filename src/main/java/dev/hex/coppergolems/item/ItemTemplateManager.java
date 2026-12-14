@@ -98,10 +98,11 @@ public final class ItemTemplateManager {
                     plugin.getLogger().warning("Failed to deserialize raw-nbt-base64 for item '" + key + "': " + e.getMessage());
                 }
             }
-            if (stack == null) {
+            if (stack == null || stack.getType().isAir()) {
                 String matName = sec.getString("material", fallbackMaterial.name());
                 Material mat = Material.matchMaterial(matName);
-                stack = new ItemStack(mat != null ? mat : fallbackMaterial);
+                Material chosen = (mat != null && !mat.isAir() && mat.isItem()) ? mat : fallbackMaterial;
+                stack = new ItemStack(chosen);
             }
         } else {
             stack = new ItemStack(fallbackMaterial);
@@ -136,7 +137,7 @@ public final class ItemTemplateManager {
         if (placeholders == null || placeholders.isEmpty()) return text;
         String out = text;
         for (var entry : placeholders.entrySet()) {
-            out = out.replace("{" + entry.getKey() + "}", entry.getValue());
+            out = out.replace("{" + entry.getKey() + "}", entry.getValue() != null ? entry.getValue() : "");
         }
         return out;
     }

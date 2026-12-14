@@ -41,7 +41,7 @@ public final class MessageManager {
         String raw = config.getString(path, "<red>Missing message: " + path);
         if (placeholders != null) {
             for (var e : placeholders.entrySet()) {
-                raw = raw.replace("{" + e.getKey() + "}", e.getValue());
+                raw = raw.replace("{" + e.getKey() + "}", e.getValue() != null ? e.getValue() : "");
             }
         }
         return MM.deserialize(raw);

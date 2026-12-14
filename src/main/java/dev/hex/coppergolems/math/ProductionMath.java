@@ -4,7 +4,7 @@ public final class ProductionMath {
 
     private ProductionMath() {}
 
-    public record ProductionResult(int wholeItems, double newRemainder) {}
+    public record ProductionResult(long wholeItems, double newRemainder) {}
 
     /**
      * Tier multiplier: Tier 1 = 1.0x, each additional tier adds +35%.
@@ -28,11 +28,12 @@ public final class ProductionMath {
      * O(1) lazy timestamp production calculation.
      */
     public static ProductionResult computeProduced(long elapsedMillis, double ratePerSec, double existingRemainder) {
-        if (elapsedMillis <= 0 || ratePerSec <= 0.0) {
-            return new ProductionResult(0, Math.max(0.0, existingRemainder));
+        if (elapsedMillis <= 0 || ratePerSec <= 0.0 || !Double.isFinite(ratePerSec)) {
+            return new ProductionResult(0L, Math.max(0.0, Double.isFinite(existingRemainder) ? existingRemainder : 0.0));
         }
-        double total = Math.max(0.0, existingRemainder) + (elapsedMillis / 1000.0) * ratePerSec;
-        int whole = (int) Math.floor(total);
+        double rem = Math.max(0.0, Double.isFinite(existingRemainder) ? existingRemainder : 0.0);
+        double total = rem + (elapsedMillis / 1000.0) * ratePerSec;
+        long whole = (long) Math.floor(total);
         double remainder = total - whole;
         return new ProductionResult(whole, remainder);
     }

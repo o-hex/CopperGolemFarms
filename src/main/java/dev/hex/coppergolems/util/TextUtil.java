@@ -6,6 +6,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 
+import java.util.Locale;
+
 public final class TextUtil {
     private static final TextColor COPPER = TextColor.fromHexString("#E08E45");
     private static final TextColor AMBER = TextColor.fromHexString("#F6C177");
@@ -31,6 +33,11 @@ public final class TextUtil {
             }
         }
         return sb.toString();
+    }
+
+    public static String formatCropName(CropType crop) {
+        String raw = crop.name().replace('_', ' ').toLowerCase(Locale.ROOT);
+        return Character.toUpperCase(raw.charAt(0)) + raw.substring(1);
     }
 
     public static TextColor cropColor(CropType crop) {
@@ -63,13 +70,12 @@ public final class TextUtil {
                     .append(messages.get("hologram.support.line3", vars));
         }
 
-        String rawCrop = g.getCropType().name().replace('_', ' ').toLowerCase();
-        String cropLabel = Character.toUpperCase(rawCrop.charAt(0)) + rawCrop.substring(1);
+        String cropLabel = formatCropName(g.getCropType());
         String overlapTag = g.getOverlapEfficiency() < 0.995
-                ? " <#A89F96>· <#E06C75>" + String.format("%.0f%%", g.getOverlapEfficiency() * 100.0)
+                ? " <#A89F96>· <#E06C75>" + String.format(Locale.ROOT, "%.0f%%", g.getOverlapEfficiency() * 100.0)
                 : "";
         String boostTag = g.getSupportMultiplier() > 1.005
-                ? " <#A89F96>· <#7CC6FE>+" + String.format("%.0f%%", (g.getSupportMultiplier() - 1.0) * 100.0)
+                ? " <#A89F96>· <#7CC6FE>+" + String.format(Locale.ROOT, "%.0f%%", (g.getSupportMultiplier() - 1.0) * 100.0)
                 : "";
         int chestCount = g.getLinkedChests().size();
         String chestCountTag = chestCount > 1 ? " (" + chestCount + ")" : "";
@@ -88,7 +94,7 @@ public final class TextUtil {
                 "tiles", String.valueOf(g.getValidTiles()),
                 "overlap_tag", overlapTag,
                 "boost_tag", boostTag,
-                "rate", String.format("%.2f", g.getCachedRatePerSec()),
+                "rate", String.format(Locale.ROOT, "%.2f", g.getCachedRatePerSec()),
                 "chest_status", chestStatusRaw,
                 "buf_tag", bufTag
         );

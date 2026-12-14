@@ -13,6 +13,7 @@ import dev.hex.coppergolems.util.TextUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -22,6 +23,8 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.Chest;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
@@ -41,6 +44,7 @@ import org.bukkit.plugin.Plugin;
 
 import java.sql.SQLException;
 import java.util.*;
+import java.util.function.Consumer;
 
 public final class GolemManager {
     private static final BlockFace[] ADJACENT_FACES = {
@@ -71,11 +75,12 @@ public final class GolemManager {
     private final NamespacedKey keyEntityGolemId;
     private final NamespacedKey keyDisplayGolemId;
 
-    private final int defaultRadius;
-    private final int verticalRadius;
+    private volatile int defaultRadius;
+    private volatile int verticalRadius;
     private final Random random = new Random();
     private BukkitTask visualTask;
     private BukkitTask ambientParticleTask;
+    private Consumer<UUID> onPickupCleanup;
 
     public GolemManager(
             Plugin plugin,
@@ -114,30 +119,88 @@ public final class GolemManager {
         this.keyDisplayGolemId = new NamespacedKey(plugin, "golem_display_id");
     }
 
+    public void setOnPickupCleanup(Consumer<UUID> onPickupCleanup) {
+        this.onPickupCleanup = onPickupCleanup;
+    }
+
+    public void updateSettings(int defaultRadius, int verticalRadius) {
+        this.defaultRadius = defaultRadius;
+        this.verticalRadius = verticalRadius;
+        long now = System.currentTimeMillis();
+        List<GolemData> snapshot = new ArrayList<>(golemsById.values());
+        for (GolemData g : snapshot) {
+            chestManager.flushToChest(g, now, false);
+            g.setRadius(UpgradeTree.workRadius(defaultRadius, g.getEffectiveB()));
+            spatialIndex.index(g);
+        }
+        for (GolemData g : snapshot) {
+            plotScanner.scanNow(g);
+            persist(g);
+        }
+    }
+
+    public boolean hasGolemAt(Location loc) {
+        if (loc == null || loc.getWorld() == null) return false;
+        String worldName = loc.getWorld().getName();
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (GolemData g : golemsById.values()) {
+            if (g.getWorldName().equals(worldName) && g.getX() == bx && g.getY() == by && g.getZ() == bz) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void onChunkLoad(Chunk chunk) {
+        String worldName = chunk.getWorld().getName();
+        int cx = chunk.getX();
+        int cz = chunk.getZ();
+        for (GolemData g : golemsById.values()) {
+            if (g.getWorldName().equals(worldName) && (g.getX() >> 4) == cx && (g.getZ() >> 4) == cz) {
+                ensureEntitySpawned(g);
+            }
+        }
+    }
+
     public void loadAll() {
         try {
             List<GolemData> loaded = repository.loadAll();
+            // Pass 1: register all golems & existing chest ownership before auto-linking
             for (GolemData g : loaded) {
                 golemsById.put(g.getId(), g);
                 spatialIndex.index(g);
-
-                // Self-healing startup: verify all linked Copper Chests still exist after any crash/rollback
+                World world = Bukkit.getWorld(g.getWorldName());
+                if (world != null && !g.isSupport()) {
+                    for (GolemData.ChestPos pos : new ArrayList<>(g.getLinkedChests())) {
+                        Block chestBlock = world.getBlockAt(pos.x(), pos.y(), pos.z());
+                        if (!isValidStorageBlock(chestBlock)) {
+                            g.removeLinkedChest(pos.x(), pos.y(), pos.z());
+                        }
+                    }
+                }
+                chestManager.registerChestLink(g);
+            }
+            // Pass 2: auto-link unassigned chests, flush offline production, scan & spawn entities
+            long now = System.currentTimeMillis();
+            for (GolemData g : loaded) {
                 World world = Bukkit.getWorld(g.getWorldName());
                 if (world != null) {
                     if (!g.isSupport()) {
-                        for (GolemData.ChestPos pos : new ArrayList<>(g.getLinkedChests())) {
-                            Block chestBlock = world.getBlockAt(pos.x(), pos.y(), pos.z());
-                            if (!isValidStorageBlock(chestBlock)) {
-                                g.removeLinkedChest(pos.x(), pos.y(), pos.z());
-                            }
-                        }
                         autoLinkAdjacentChest(g);
+                        chestManager.registerChestLink(g);
+                        if (g.getLastFlushedMillis() > 0L) {
+                            chestManager.flushToChest(g, now, false);
+                        } else {
+                            g.setLastFlushedMillis(now);
+                        }
                     }
                     plotScanner.scanNow(g);
+                    if (world.isChunkLoaded(g.getX() >> 4, g.getZ() >> 4)) {
+                        ensureEntitySpawned(g);
+                    }
                 }
-
-                chestManager.registerChestLink(g);
-                ensureEntitySpawned(g);
                 persist(g);
             }
             plugin.getLogger().info("Loaded & self-healed " + loaded.size() + " Copper Golems.");
@@ -151,8 +214,7 @@ public final class GolemManager {
     }
 
     public ItemStack createGolemItem(GolemData.Role role, CropType crop, int pathA, int pathB, int pathC, int ocA, int ocB, int ocC, int savedBuffer) {
-        String rawCrop = crop.name().replace('_', ' ').toLowerCase();
-        String niceCrop = role == GolemData.Role.SUPPORT ? "Support" : Character.toUpperCase(rawCrop.charAt(0)) + rawCrop.substring(1);
+        String niceCrop = role == GolemData.Role.SUPPORT ? "Support" : TextUtil.formatCropName(crop);
         String pathLabel = (pathA + ocA) + "-" + (pathB + ocB) + "-" + (pathC + ocC);
         ItemStack item = itemTemplates.buildItem(
                 ItemTemplateManager.ID_GOLEM,
@@ -246,11 +308,16 @@ public final class GolemManager {
     }
 
     public void pickupGolem(Player player, GolemData golem) {
+        if (golemsById.remove(golem.getId()) == null) {
+            return;
+        }
+        if (onPickupCleanup != null) {
+            onPickupCleanup.accept(golem.getId());
+        }
         plotScanner.cancelPendingScan(golem.getId());
         chestManager.flushToChest(golem, System.currentTimeMillis(), false);
         chestManager.unregisterChestLink(golem);
         spatialIndex.remove(golem);
-        golemsById.remove(golem.getId());
 
         if (golem.getEntityUuid() != null) {
             entityToGolem.remove(golem.getEntityUuid());
@@ -282,6 +349,7 @@ public final class GolemManager {
     }
 
     public void updateRadiusAndRescan(GolemData golem) {
+        chestManager.flushToChest(golem, System.currentTimeMillis(), false);
         spatialIndex.remove(golem);
         golem.setRadius(UpgradeTree.workRadius(defaultRadius, golem.getEffectiveB()));
         spatialIndex.index(golem);
@@ -290,14 +358,27 @@ public final class GolemManager {
         rescanNeighbors(golem);
     }
 
+    public void updateLogisticsAndRescan(GolemData golem) {
+        chestManager.flushToChest(golem, System.currentTimeMillis(), false);
+        spatialIndex.index(golem);
+        autoLinkAdjacentChest(golem);
+        chestManager.registerChestLink(golem);
+        plotScanner.scanNow(golem);
+        persist(golem);
+    }
+
     public void rescanNeighbors(GolemData changed) {
-        for (GolemData other : golemsById.values()) {
+        long now = System.currentTimeMillis();
+        for (GolemData other : new ArrayList<>(golemsById.values())) {
             if (other.getId().equals(changed.getId()) || !other.getWorldName().equals(changed.getWorldName())) {
                 continue;
             }
             int maxDist = changed.getRadius() + other.getRadius() + 2;
             if (Math.abs(other.getX() - changed.getX()) <= maxDist
                     && Math.abs(other.getZ() - changed.getZ()) <= maxDist) {
+                if (!other.isSupport()) {
+                    chestManager.flushToChest(other, now, false);
+                }
                 plotScanner.scanNow(other);
                 persist(other);
             }
@@ -320,7 +401,7 @@ public final class GolemManager {
 
         for (int pulse = 0; pulse < 10; pulse++) {
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (!player.isOnline() || !player.getWorld().equals(world)) return;
+                if (!player.isOnline() || !player.getWorld().equals(world) || !golemsById.containsKey(golem.getId())) return;
                 for (int x = minX; x <= maxX; x++) {
                     player.spawnParticle(particle, x, y, minZ, 1, 0, 0, 0, 0);
                     player.spawnParticle(particle, x, y, maxZ, 1, 0, 0, 0, 0);
@@ -338,6 +419,29 @@ public final class GolemManager {
         return name.endsWith("COPPER_CHEST");
     }
 
+    private boolean canLinkChestToGolem(Block block, GolemData self) {
+        if (!isValidStorageBlock(block)) return false;
+        Optional<GolemData> owner = chestManager.getGolemForChest(block);
+        if (owner.isPresent()) {
+            return false;
+        }
+        if (block.getState() instanceof Chest chest && chest.getInventory().getHolder() instanceof DoubleChest dc) {
+            if (dc.getLeftSide() instanceof Chest left) {
+                Optional<GolemData> leftOwner = chestManager.getGolemForChest(left.getBlock());
+                if (leftOwner.isPresent() && !leftOwner.get().getId().equals(self.getId())) {
+                    return false;
+                }
+            }
+            if (dc.getRightSide() instanceof Chest right) {
+                Optional<GolemData> rightOwner = chestManager.getGolemForChest(right.getBlock());
+                if (rightOwner.isPresent() && !rightOwner.get().getId().equals(self.getId())) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     public void autoLinkAdjacentChest(GolemData golem) {
         if (golem.isSupport()) return;
         World world = Bukkit.getWorld(golem.getWorldName());
@@ -350,7 +454,7 @@ public final class GolemManager {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     if (golem.getLinkedChests().size() >= 16) return;
                     Block rel = world.getBlockAt(golem.getX() + dx, golem.getY() + dy, golem.getZ() + dz);
-                    if (isValidStorageBlock(rel) && !chestManager.isLinkedChest(rel)) {
+                    if (canLinkChestToGolem(rel, golem)) {
                         golem.addLinkedChest(rel.getX(), rel.getY(), rel.getZ());
                     }
                 }
@@ -371,18 +475,21 @@ public final class GolemManager {
             int chestVy = UpgradeTree.chestVerticalRange(golem.getEffectiveC());
             // Multi-chest auto-link: scales horizontally (±2..±7) and vertically (±1..±4) with Logistics
             if (isPlacement && !golem.isSupport() && golem.getLinkedChests().size() < 16
-                    && isValidStorageBlock(block)
                     && Math.abs(block.getX() - golem.getX()) <= chestHr
                     && Math.abs(block.getZ() - golem.getZ()) <= chestHr
                     && Math.abs(block.getY() - golem.getY()) <= chestVy
-                    && !chestManager.isLinkedChest(block)) {
+                    && canLinkChestToGolem(block, golem)) {
                 golem.addLinkedChest(block.getX(), block.getY(), block.getZ());
                 chestManager.registerChestLink(golem);
                 persist(golem);
             }
-            int cropVy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(golem.getEffectiveB()));
-            if (golem.containsBlock(world, block.getX(), block.getY(), block.getZ(), cropVy)) {
-                plotScanner.scheduleDebouncedScan(golem, this::persist);
+            if (!golem.isSupport()) {
+                int cropVy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(golem.getEffectiveB()));
+                boolean inCropBox = golem.containsBlock(world, block.getX(), block.getY(), block.getZ(), cropVy)
+                        || (!isPlacement && golem.containsBlock(world, block.getX(), block.getY() + 1, block.getZ(), cropVy));
+                if (inCropBox) {
+                    plotScanner.scheduleDebouncedScan(golem, this::persist);
+                }
             }
         }
     }
@@ -417,14 +524,15 @@ public final class GolemManager {
     public void startVisualLoop() {
         // Lightweight 0.5-second continuous ambient particle loop for nearby players
         ambientParticleTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            for (GolemData golem : golemsById.values()) {
+            for (GolemData golem : new ArrayList<>(golemsById.values())) {
                 if (golem.getEntityUuid() == null) continue;
+                World world = Bukkit.getWorld(golem.getWorldName());
+                if (world == null || !world.isChunkLoaded(golem.getX() >> 4, golem.getZ() >> 4)) continue;
+
                 boolean isOc = golem.getTotalOverclocks() > 0;
-                boolean isFull = chestManager.isStorageFull(golem);
+                boolean isFull = !golem.isSupport() && chestManager.isStorageFull(golem);
                 if (!isOc && !isFull) continue;
 
-                World world = Bukkit.getWorld(golem.getWorldName());
-                if (world == null) continue;
                 Entity entity = Bukkit.getEntity(golem.getEntityUuid());
                 if (entity == null || entity.isDead()) continue;
 
@@ -449,23 +557,30 @@ public final class GolemManager {
         }, 10L, 10L);
 
         visualTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            for (GolemData golem : golemsById.values()) {
-                if (golem.getEntityUuid() == null) continue;
+            for (GolemData golem : new ArrayList<>(golemsById.values())) {
                 World world = Bukkit.getWorld(golem.getWorldName());
-                if (world == null) continue;
-                Entity entity = Bukkit.getEntity(golem.getEntityUuid());
-                if (entity == null || entity.isDead()) continue;
+                if (world == null || !world.isChunkLoaded(golem.getX() >> 4, golem.getZ() >> 4)) continue;
 
-                // Only animate if a player is within 16 blocks
-                Location golemLoc = entity.getLocation();
+                Location anchorLoc = new Location(world, golem.getX() + 0.5, golem.getY(), golem.getZ() + 0.5);
                 boolean playerNearby = false;
                 for (Player p : world.getPlayers()) {
-                    if (p.getLocation().distanceSquared(golemLoc) <= 256.0) {
+                    if (p.getLocation().distanceSquared(anchorLoc) <= 256.0) {
                         playerNearby = true;
                         break;
                     }
                 }
                 if (!playerNearby) continue;
+
+                Entity entity = golem.getEntityUuid() != null ? Bukkit.getEntity(golem.getEntityUuid()) : null;
+                if (entity == null || entity.isDead()) {
+                    ensureEntitySpawned(golem);
+                    persist(golem);
+                    entity = golem.getEntityUuid() != null ? Bukkit.getEntity(golem.getEntityUuid()) : null;
+                    if (entity == null || entity.isDead()) continue;
+                } else if (entity.getLocation().distanceSquared(anchorLoc) > 0.25) {
+                    entity.teleport(anchorLoc);
+                }
+                Location golemLoc = entity.getLocation();
 
                 // Refresh hologram live for nearby players
                 if (!golem.isSupport()) {
@@ -493,10 +608,11 @@ public final class GolemManager {
                 // Pick a random crop block in the plot and animate harvest/growth
                 Material expected = golem.getCropType().getCropBlock();
                 int r = golem.getRadius();
+                int vy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(golem.getEffectiveB()));
                 for (int attempt = 0; attempt < 6; attempt++) {
                     int bx = golem.getX() + random.nextInt(r * 2 + 1) - r;
                     int bz = golem.getZ() + random.nextInt(r * 2 + 1) - r;
-                    int by = golem.getY() + random.nextInt(verticalRadius * 2 + 1) - verticalRadius;
+                    int by = golem.getY() + random.nextInt(vy * 2 + 1) - vy;
                     Block target = world.getBlockAt(bx, by, bz);
                     if (target.getType() == expected && target.getBlockData() instanceof Ageable ageable) {
                         Location targetCenter = target.getLocation().add(0.5, 0.6, 0.5);
@@ -526,27 +642,29 @@ public final class GolemManager {
                         }
 
                         // 1 second later: deposit into chest ONLY on harvest AND when chest has room
+                        final Entity capturedEntity = entity;
                         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                            if (entity.isDead()) return;
-                            if (isHarvest && golem.hasLinkedChest() && !chestManager.isChestFull(golem)) {
-                                Location chestCenter = new Location(world, golem.getChestX() + 0.5, golem.getChestY() + 0.6, golem.getChestZ() + 0.5);
-                                faceTarget(entity, chestCenter, false);
-                                Location chestTop = new Location(world, golem.getChestX() + 0.5, golem.getChestY() + 1.05, golem.getChestZ() + 0.5);
+                            if (capturedEntity.isDead()) return;
+                            Optional<Location> chestOpt = isHarvest ? chestManager.findFirstAvailableChestCenter(golem) : Optional.empty();
+                            if (chestOpt.isPresent()) {
+                                Location chestCenter = chestOpt.get();
+                                faceTarget(capturedEntity, chestCenter, false);
+                                Location chestTop = chestCenter.clone().add(0.0, 0.45, 0.0);
                                 world.spawnParticle(Particle.WAX_ON, chestTop, 6, 0.25, 0.15, 0.25, 0.05);
                                 world.playSound(chestTop, Sound.ENTITY_ITEM_PICKUP, 0.25f, 1.3f);
-                                if (entity instanceof CopperGolem cg) {
+                                if (capturedEntity instanceof CopperGolem cg) {
                                     cg.setGolemState(CopperGolem.State.DROPPING_ITEM);
                                 }
                                 Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                                    if (entity.isDead()) return;
-                                    if (entity instanceof CopperGolem cg) {
+                                    if (capturedEntity.isDead()) return;
+                                    if (capturedEntity instanceof CopperGolem cg) {
                                         if (cg.getEquipment() != null) {
                                             cg.getEquipment().setItemInMainHand(null);
                                         }
                                         cg.setGolemState(CopperGolem.State.IDLE);
                                     }
                                 }, 20L);
-                            } else if (entity instanceof CopperGolem cg) {
+                            } else if (capturedEntity instanceof CopperGolem cg) {
                                 if (cg.getEquipment() != null) {
                                     cg.getEquipment().setItemInMainHand(null);
                                 }
@@ -589,6 +707,9 @@ public final class GolemManager {
     }
 
     public void revalidateIfStale(GolemData golem) {
+        if (!golem.isSupport()) {
+            chestManager.flushToChest(golem, System.currentTimeMillis(), false);
+        }
         plotScanner.scanNow(golem);
         persist(golem);
     }
@@ -612,6 +733,19 @@ public final class GolemManager {
         }
 
         Location spawnLoc = new Location(world, golem.getX() + 0.5, golem.getY(), golem.getZ() + 0.5);
+        for (Entity nearby : world.getNearbyEntities(spawnLoc, 1.5, 2.0, 1.5)) {
+            if (nearby instanceof CopperGolem && !nearby.isDead()) {
+                String tag = nearby.getPersistentDataContainer().get(keyEntityGolemId, PersistentDataType.STRING);
+                if (golem.getId().toString().equals(tag)) {
+                    nearby.setCustomNameVisible(false);
+                    golem.setEntityUuid(nearby.getUniqueId());
+                    entityToGolem.put(nearby.getUniqueId(), golem.getId());
+                    ensureDisplaySpawned(golem);
+                    return;
+                }
+            }
+        }
+
         Entity spawned = world.spawnEntity(spawnLoc, EntityType.COPPER_GOLEM);
         if (spawned instanceof CopperGolem cg) {
             cg.setOxidizing(CopperGolem.Oxidizing.waxed());

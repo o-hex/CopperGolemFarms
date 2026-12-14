@@ -6,8 +6,7 @@ import dev.hex.coppergolems.item.CustomSeedManager;
 import dev.hex.coppergolems.model.GolemData;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.util.MessageManager;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
+import dev.hex.coppergolems.util.TextUtil;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.Chest;
@@ -24,23 +23,31 @@ import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.BlockShearEntityEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.PlayerLeashEntityEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.vehicle.VehicleEnterEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -71,7 +78,9 @@ public final class GolemListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlaceGolem(PlayerInteractEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK) {
+        EquipmentSlot hand = event.getHand();
+        if ((hand != EquipmentSlot.HAND && hand != EquipmentSlot.OFF_HAND)
+                || event.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
         ItemStack item = event.getItem();
@@ -80,17 +89,31 @@ public final class GolemListener implements Listener {
         }
         event.setCancelled(true);
         Block target = event.getClickedBlock().getRelative(event.getBlockFace());
+        if (!target.isPassable() || golemManager.hasGolemAt(target.getLocation())) {
+            return;
+        }
         GolemData placed = golemManager.placeGolem(event.getPlayer(), target.getLocation(), item);
         if (event.getPlayer().getGameMode() != org.bukkit.GameMode.CREATIVE) {
-            item.setAmount(item.getAmount() - 1);
+            ItemStack handItem = event.getPlayer().getInventory().getItem(hand);
+            if (handItem != null && handItem.getAmount() > 0) {
+                handItem.setAmount(handItem.getAmount() - 1);
+                event.getPlayer().getInventory().setItem(hand, handItem.getAmount() > 0 ? handItem : null);
+            }
         }
         messages.send(event.getPlayer(), "golem.placed", Map.of(
-                "crop", placed.getCropType().name(),
+                "crop", TextUtil.formatCropName(placed.getCropType()),
                 "paths", placed.getPathLabel(),
                 "tiles", String.valueOf(placed.getValidTiles()),
-                "rate", String.format("%.2f", placed.getCachedRatePerSec()),
+                "rate", String.format(Locale.ROOT, "%.2f", placed.getCachedRatePerSec()),
                 "chest", placed.hasLinkedChest() ? "Yes" : "No"
         ));
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBlockPlaceCancelGolem(BlockPlaceEvent event) {
+        if (golemManager.isGolemItem(event.getItemInHand())) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -104,6 +127,10 @@ public final class GolemListener implements Listener {
         GolemData golem = opt.get();
 
         if (player.isSneaking()) {
+            if (golemGui.isLockedByOther(player, golem)) {
+                messages.send(player, "golem.busy");
+                return;
+            }
             golemManager.pickupGolem(player, golem);
             messages.send(player, "golem.picked-up");
             return;
@@ -111,7 +138,6 @@ public final class GolemListener implements Listener {
 
         // Revalidate plot & flush, then open Golem Management GUI
         golemManager.revalidateIfStale(golem);
-        chestManager.flushToChest(golem, System.currentTimeMillis(), true);
         golemGui.open(player, golem);
     }
 
@@ -156,7 +182,7 @@ public final class GolemListener implements Listener {
                     block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.2, 0.5), seedManager.createSeed(crop, 1));
                     Player p = event.getPlayer();
                     p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.4f);
-                    messages.send(p, "seeds.rare-drop", Map.of("crop", crop.name()));
+                    messages.send(p, "seeds.rare-drop", Map.of("crop", TextUtil.formatCropName(crop)));
                 }
             }
         });
@@ -189,7 +215,7 @@ public final class GolemListener implements Listener {
     public void onInventoryOpen(InventoryOpenEvent event) {
         findGolemForHolder(event.getInventory().getHolder()).ifPresent(golem -> {
             golemManager.revalidateIfStale(golem);
-            chestManager.onChestOpened(golem);
+            chestManager.onChestOpened(event.getPlayer().getUniqueId(), golem);
         });
     }
 
@@ -200,7 +226,7 @@ public final class GolemListener implements Listener {
             golemGui.onClose(player, guiHolder.getGolemId());
             return;
         }
-        findGolemForHolder(holder).ifPresent(chestManager::onChestClosed);
+        chestManager.onChestClosed(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -242,6 +268,65 @@ public final class GolemListener implements Listener {
                 return;
             }
         }
+        for (Block b : event.getBlocks()) {
+            golemManager.onBlockChanged(b, false);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPistonRetract(BlockPistonRetractEvent event) {
+        for (Block b : event.getBlocks()) {
+            if (chestManager.isLinkedChest(b)) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+        for (Block b : event.getBlocks()) {
+            golemManager.onBlockChanged(b, false);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onPrepareCraft(PrepareItemCraftEvent event) {
+        for (ItemStack item : event.getInventory().getMatrix()) {
+            if (golemManager.isGolemItem(item) || seedManager.isCustomSeed(item) || chestManager.isCondensedCrop(item)) {
+                event.getInventory().setResult(null);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onConsumeCustomItem(PlayerItemConsumeEvent event) {
+        ItemStack item = event.getItem();
+        if (seedManager.isCustomSeed(item) || chestManager.isCondensedCrop(item)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPlayerLeash(PlayerLeashEntityEvent event) {
+        if (golemManager.isGolemEntity(event.getEntity())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBlockShear(BlockShearEntityEvent event) {
+        if (golemManager.isGolemEntity(event.getEntity())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onChunkLoad(ChunkLoadEvent event) {
+        golemManager.onChunkLoad(event.getChunk());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        golemGui.onQuit(event.getPlayer());
+        chestManager.onChestClosed(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -258,6 +343,10 @@ public final class GolemListener implements Listener {
     public void onEntityChangeBlock(EntityChangeBlockEvent event) {
         // Prevent vanilla Copper Golem statue oxidation from turning our Golem into a block
         if (golemManager.isGolemEntity(event.getEntity())) {
+            event.setCancelled(true);
+            return;
+        }
+        if (chestManager.isLinkedChest(event.getBlock())) {
             event.setCancelled(true);
             return;
         }
