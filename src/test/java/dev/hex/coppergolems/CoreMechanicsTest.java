@@ -247,6 +247,9 @@ class CoreMechanicsTest {
         assertFalse(CropType.MELON.isBonemealable());
         assertFalse(CropType.PUMPKIN.isBonemealable());
         assertFalse(CropType.SUGAR_CANE.isBonemealable());
+        assertEquals(org.bukkit.Material.HAY_BLOCK, dev.hex.coppergolems.storage.ChestManager.blockCompactorOutput(CropType.WHEAT).orElseThrow());
+        assertEquals(org.bukkit.Material.BAMBOO_BLOCK, dev.hex.coppergolems.storage.ChestManager.blockCompactorOutput(CropType.BAMBOO).orElseThrow());
+        assertTrue(dev.hex.coppergolems.storage.ChestManager.blockCompactorOutput(CropType.CARROT).isEmpty());
     }
 
     @Test

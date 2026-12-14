@@ -56,7 +56,7 @@ public final class ChestManager {
     private final Map<UUID, GolemData> golemsById;
     private final EnumMap<CropType, ItemStack> condensedTemplates = new EnumMap<>(CropType.class);
     private final EnumMap<CropType, ItemStack> rawTemplates = new EnumMap<>(CropType.class);
-    private final ItemStack hayBlockTemplate = new ItemStack(Material.HAY_BLOCK);
+    private final EnumMap<CropType, ItemStack> blockCompactorTemplates = new EnumMap<>(CropType.class);
 
     private SchedulerCompat.TaskHandle trickleTask;
 
@@ -81,6 +81,8 @@ public final class ChestManager {
             this.rawTemplates.put(crop, new ItemStack(crop.getDropMaterial()));
             this.condensedTemplates.put(crop, buildCondensedCrop(crop));
         }
+        this.blockCompactorTemplates.put(CropType.WHEAT, new ItemStack(Material.HAY_BLOCK));
+        this.blockCompactorTemplates.put(CropType.BAMBOO, new ItemStack(Material.BAMBOO_BLOCK));
     }
 
     public void updateSettings(int baseBufferSlots, long trickleTicks) {
@@ -257,10 +259,11 @@ public final class ChestManager {
                     remainingRaw -= added * SUPER_COMPACT_RATIO;
                 }
 
-                // Auto-Compactor I (Path C >= 2): 9 Wheat -> 1 Hay Bale
-                if (effC >= 2 && golem.getCropType() == CropType.WHEAT && remainingRaw >= 9) {
-                    long bales = remainingRaw / 9;
-                    long added = addStacks(chestInv, hayBlockTemplate, bales);
+                // Auto-Compactor I (Path C >= 2): 9x block compaction (Wheat -> Hay Bale, Bamboo -> Block of Bamboo)
+                ItemStack blockCompacted = blockCompactorTemplates.get(golem.getCropType());
+                if (effC >= 2 && blockCompacted != null && remainingRaw >= 9) {
+                    long blocks = remainingRaw / 9;
+                    long added = addStacks(chestInv, blockCompacted, blocks);
                     depositedRaw += added * 9;
                     remainingRaw -= added * 9;
                 }
@@ -322,6 +325,14 @@ public final class ChestManager {
     public boolean isCondensedCrop(ItemStack item) {
         if (item == null || !item.hasItemMeta()) return false;
         return item.getItemMeta().getPersistentDataContainer().has(keyCondensedCrop, PersistentDataType.STRING);
+    }
+
+    public static Optional<Material> blockCompactorOutput(CropType crop) {
+        return switch (crop) {
+            case WHEAT -> Optional.of(Material.HAY_BLOCK);
+            case BAMBOO -> Optional.of(Material.BAMBOO_BLOCK);
+            default -> Optional.empty();
+        };
     }
 
     public ItemStack createCondensedCrop(CropType crop) {
