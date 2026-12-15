@@ -65,7 +65,7 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0) {
-            sender.sendMessage(Component.text("Usage: /golem give <crop|support> | /golem seed <crop> [amt] | /golem shards <give|get> <player> [amt] | /golem boost <mult|status> [min] | /golem item <save|reload|list> | /golem reload | /golem list", NamedTextColor.YELLOW));
+            sender.sendMessage(Component.text("Usage: /golem give <crop|support> | /golem essence <crop> [amt] | /golem shards <give|get> <player> [amt] | /golem boost <mult|status> [min] | /golem item <save|reload|list> | /golem reload | /golem list", NamedTextColor.YELLOW));
             return true;
         }
 
@@ -113,9 +113,9 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        if (args[0].equalsIgnoreCase("seed")) {
+        if (args[0].equalsIgnoreCase("essence") || args[0].equalsIgnoreCase("seed")) {
             if (!(sender instanceof Player player)) {
-                sender.sendMessage(Component.text("Only players can use /golem seed.", NamedTextColor.RED));
+                sender.sendMessage(Component.text("Only players can use /golem essence.", NamedTextColor.RED));
                 return true;
             }
             if (args.length < 2) {
@@ -272,9 +272,9 @@ public final class GolemCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            return List.of("give", "seed", "shards", "boost", "item", "reload", "list");
+            return List.of("give", "essence", "shards", "boost", "item", "reload", "list");
         }
-        if (args.length == 2 && (args[0].equalsIgnoreCase("give") || args[0].equalsIgnoreCase("seed"))) {
+        if (args.length == 2 && (args[0].equalsIgnoreCase("give") || args[0].equalsIgnoreCase("essence") || args[0].equalsIgnoreCase("seed"))) {
             List<String> list = new ArrayList<>(Arrays.stream(CropType.values()).map(c -> c.name().toLowerCase(Locale.ROOT)).toList());
             if (args[0].equalsIgnoreCase("give")) {
                 list.add("support");

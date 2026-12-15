@@ -277,10 +277,16 @@ public final class GolemGui {
                     + String.format(Locale.ROOT, "%.0f%%", golem.getOverlapEfficiency() * 100.0);
             String boostStr = (golem.getSupportMultiplier() > 1.005 ? "<#7CC6FE>" : "<#A89F96>")
                     + String.format(Locale.ROOT, "+%.0f%%", (golem.getSupportMultiplier() - 1.0) * 100.0);
+            int essCount = golem.getEssenceCount();
+            int essCap = essCount * golemManager.getTilesPerEssence();
+            String essStr = essCount > 0
+                    ? "<#F6C177>" + essCount + " <#6E6762>(<#F3D5B5>" + essCap + " <#6E6762>max tiles)"
+                    : "<#E06C75>0 <#6E6762>(<#F6C177>Right-Click with Essence!<#6E6762>)";
             prodLore = guiConfig.getList("buttons.production-stats.lore", Map.of(
-                    "crop", niceCrop,
+                    "crop", essCount > 0 ? niceCrop : "Unattuned",
                     "range", plotSide + "x" + plotSide,
                     "tiles", String.valueOf(golem.getValidTiles()),
+                    "essence", essStr,
                     "overlap", overlapStr,
                     "boost", boostStr,
                     "rate_sec", String.format(Locale.ROOT, "%.2f", perSec),
@@ -323,7 +329,7 @@ public final class GolemGui {
         ));
 
         inv.setItem(SLOT_PICKUP, makeItem(
-                Material.COPPER_BLOCK,
+                Material.COPPER_GOLEM_STATUE,
                 guiConfig.get("buttons.pickup.name"),
                 guiConfig.getList("buttons.pickup.lore"),
                 false
@@ -627,9 +633,24 @@ public final class GolemGui {
                 }
                 pendingRecycleConfirm.remove(player.getUniqueId());
                 player.closeInventory();
+                int infusedEssence = golem.getEssenceCount();
+                CropType infusedCrop = golem.getCropType();
                 long refunded = golemManager.recycleGolem(player, golem);
                 if (refunded > 0) {
                     shardManager.addShards(player.getUniqueId(), refunded);
+                }
+                if (infusedEssence > 0 && !golem.isSupport()) {
+                    int remaining = infusedEssence;
+                    while (remaining > 0) {
+                        int stack = Math.min(64, remaining);
+                        var leftover = player.getInventory().addItem(seedManager.createSeed(infusedCrop, stack));
+                        for (ItemStack rem : leftover.values()) {
+                            player.getWorld().dropItemNaturally(player.getLocation(), rem);
+                        }
+                        remaining -= stack;
+                    }
+                }
+                if (refunded > 0) {
                     messages.send(player, "golem.recycle-success-refund", Map.of("shards", String.valueOf(refunded)));
                 } else {
                     messages.send(player, "golem.recycle-success");

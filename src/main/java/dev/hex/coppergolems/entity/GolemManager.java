@@ -73,6 +73,7 @@ public final class GolemManager {
     private final NamespacedKey keyItemOcB;
     private final NamespacedKey keyItemOcC;
     private final NamespacedKey keyItemBuffer;
+    private final NamespacedKey keyItemEssence;
     private final NamespacedKey keyEntityGolemId;
     private final NamespacedKey keyDisplayGolemId;
 
@@ -117,6 +118,7 @@ public final class GolemManager {
         this.keyItemOcB = new NamespacedKey(plugin, "golem_oc_b");
         this.keyItemOcC = new NamespacedKey(plugin, "golem_oc_c");
         this.keyItemBuffer = new NamespacedKey(plugin, "golem_buffer");
+        this.keyItemEssence = new NamespacedKey(plugin, "golem_essence");
         this.keyEntityGolemId = new NamespacedKey(plugin, "golem_id");
         this.keyDisplayGolemId = new NamespacedKey(plugin, "golem_display_id");
     }
@@ -243,6 +245,7 @@ public final class GolemManager {
         pdc.set(keyItemOcB, PersistentDataType.INTEGER, Math.max(0, ocB));
         pdc.set(keyItemOcC, PersistentDataType.INTEGER, Math.max(0, ocC));
         pdc.set(keyItemBuffer, PersistentDataType.INTEGER, Math.max(0, savedBuffer));
+        pdc.set(keyItemEssence, PersistentDataType.INTEGER, 0);
         item.setItemMeta(meta);
         return item;
     }
@@ -272,6 +275,7 @@ public final class GolemManager {
         int ocB = pdc.getOrDefault(keyItemOcB, PersistentDataType.INTEGER, 0);
         int ocC = pdc.getOrDefault(keyItemOcC, PersistentDataType.INTEGER, 0);
         int buffer = pdc.getOrDefault(keyItemBuffer, PersistentDataType.INTEGER, 0);
+        int essence = pdc.getOrDefault(keyItemEssence, PersistentDataType.INTEGER, 0);
         int computedRadius = UpgradeTree.workRadius(defaultRadius, pathB + ocB);
 
         UUID id = UUID.randomUUID();
@@ -296,6 +300,7 @@ public final class GolemManager {
         );
 
         golem.setRole(role);
+        golem.setEssenceCount(essence);
 
         // Auto-link an adjacent Copper Chest if Harvester
         if (!golem.isSupport()) {
@@ -342,6 +347,11 @@ public final class GolemManager {
                 golem.getOcA(), golem.getOcB(), golem.getOcC(),
                 golem.getInternalBufferCount()
         );
+        if (golem.getEssenceCount() > 0 && drop.hasItemMeta()) {
+            ItemMeta meta = drop.getItemMeta();
+            meta.getPersistentDataContainer().set(keyItemEssence, PersistentDataType.INTEGER, golem.getEssenceCount());
+            drop.setItemMeta(meta);
+        }
         rescanNeighbors(golem);
         Map<Integer, ItemStack> leftover = player.getInventory().addItem(drop);
         for (ItemStack rem : leftover.values()) {

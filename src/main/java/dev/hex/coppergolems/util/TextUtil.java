@@ -105,9 +105,14 @@ public final class TextUtil {
 
         Component line1 = messages.get("hologram.harvester.line1", vars);
         Component line2 = messages.get("hologram.harvester.line2", vars);
-        Component line3 = storageFull
-                ? messages.get("hologram.harvester.line3-full", vars)
-                : messages.get("hologram.harvester.line3-normal", vars);
+        Component line3;
+        if (g.getEssenceCount() <= 0) {
+            line3 = messages.get("hologram.harvester.line3-no-essence", vars);
+        } else if (storageFull) {
+            line3 = messages.get("hologram.harvester.line3-full", vars);
+        } else {
+            line3 = messages.get("hologram.harvester.line3-normal", vars);
+        }
 
         return line1
                 .append(Component.newline())

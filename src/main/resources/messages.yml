@@ -44,7 +44,7 @@ seeds:
 commands:
   reloaded: "<#7BD389>Reloaded <#FFF4E6>config.yml, items.yml, gui.yml & messages.yml<#7BD389>."
   given-golem: "<#7BD389>Given <#FFF4E6>Copper Golem <#6E6762>(<#F3D5B5>{crop}<#6E6762>)."
-  given-seed: "<#F6C177>Given <#F3D5B5>{amount} <#FFF4E6>Prime {crop} Seed(s)<#6E6762>."
+  given-seed: "<#F6C177>Given <#F3D5B5>{amount} <#FFF4E6>{crop} Essence<#6E6762>."
   shards-balance: "<#FFF4E6>{player} <#6E6762>has <#C792EA>{shards} Shards<#6E6762>."
   shards-given: "<#C792EA>Gave +{amount} Shards <#6E6762>to <#FFF4E6>{player} <#6E6762>(balance: <#C792EA>{shards}<#6E6762>)."
   item-saved: "<#7BD389>Saved <#FFF4E6>held item <#6E6762>to items.yml under <#F3D5B5>'{id}'<#6E6762>."
@@ -55,6 +55,7 @@ hologram:
     line2: "<#F3D5B5>{crop} <#6E6762>· <#F3D5B5>{tiles} <#6E6762>ᴛɪʟᴇꜱ{overlap_tag}{boost_tag}"
     line3-normal: "<#7BD389>{rate}/s <#6E6762>· {chest_status}{buf_tag}"
     line3-full: "<#E06C75>Storage Full"
+    line3-no-essence: "<#F6C177>Needs Crop Essence!"
   support:
     line1: "<#7CC6FE>Support Golem <#6E6762>{paths}{oc_tag}"
     line2: "<#7BD389>+{aura_pct}% <#6E6762>ᴀᴜʀᴀ · <#F3D5B5>{range} <#6E6762>ʀᴀɴɢᴇ"
