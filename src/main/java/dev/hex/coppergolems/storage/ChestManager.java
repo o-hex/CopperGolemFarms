@@ -234,22 +234,23 @@ public final class ChestManager {
                     remainingRaw -= added * SUPER_COMPACT_RATIO;
                 }
             } else {
-                // Auto-Compactor I (Path C >= 2): 9x vanilla compact block (Hay Bale / Bamboo Block / Melon)
-                ItemStack compactTemplate = switch (golem.getCropType()) {
+                // Auto-Compactor I (Path C == 2): 9x vanilla compact block (Hay Bale / Bamboo Block / Melon);
+                // hold <9 remainder in buffer so chests cleanly receive compacted blocks.
+                ItemStack compactTemplate = effC >= 2 ? switch (golem.getCropType()) {
                     case WHEAT -> hayBlockTemplate;
                     case BAMBOO -> bambooBlockTemplate;
                     case MELON -> melonBlockTemplate;
                     default -> null;
-                };
-                if (effC >= 2 && compactTemplate != null && remainingRaw >= 9) {
-                    long blocks = remainingRaw / 9;
-                    long added = addStacks(chestInv, compactTemplate, blocks);
-                    depositedRaw += added * 9;
-                    remainingRaw -= added * 9;
-                }
-
-                // Deposit remaining raw items into chest
-                if (remainingRaw > 0) {
+                } : null;
+                if (compactTemplate != null) {
+                    if (remainingRaw >= 9) {
+                        long blocks = remainingRaw / 9;
+                        long added = addStacks(chestInv, compactTemplate, blocks);
+                        depositedRaw += added * 9;
+                        remainingRaw -= added * 9;
+                    }
+                } else if (remainingRaw > 0) {
+                    // Deposit remaining raw items into chest
                     long added = addStacks(chestInv, rawTemplates.get(golem.getCropType()), remainingRaw);
                     depositedRaw += added;
                     remainingRaw -= added;
