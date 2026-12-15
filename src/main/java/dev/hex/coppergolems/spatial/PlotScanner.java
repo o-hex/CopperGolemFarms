@@ -18,6 +18,7 @@ public final class PlotScanner {
     private final Plugin plugin;
     private volatile int verticalRadius;
     private volatile long debounceTicks;
+    private volatile int tilesPerEssence = 8;
     private volatile Map<CropType, Double> cropBaseRates;
     private final SpatialIndex spatialIndex;
     private final Map<UUID, GolemData> golemsById;
@@ -40,6 +41,14 @@ public final class PlotScanner {
         this.spatialIndex = spatialIndex;
         this.golemsById = golemsById;
         this.beforeScanCallback = beforeScanCallback;
+    }
+
+    public void setTilesPerEssence(int tilesPerEssence) {
+        this.tilesPerEssence = Math.max(1, tilesPerEssence);
+    }
+
+    public int getTilesPerEssence() {
+        return tilesPerEssence;
     }
 
     public void updateSettings(int verticalRadius, long debounceMs, Map<CropType, Double> cropBaseRates) {
@@ -256,14 +265,23 @@ public final class PlotScanner {
             effectiveTiles = valid;
         }
 
+        // Cap active tiles by infused Crop Essence capacity (essenceCount * tilesPerEssence)
+        int maxActive = golem.getEssenceCount() * tilesPerEssence;
+        int activeTiles = Math.min(valid, maxActive);
+        if (valid > activeTiles && valid > 0) {
+            effectiveTiles *= (double) activeTiles / (double) valid;
+        } else if (activeTiles <= 0) {
+            effectiveTiles = 0.0;
+        }
+
         double supportMult = UpgradeTree.combinedSupportMultiplier(supportBonuses);
-        double overlapEff = valid > 0 ? effectiveTiles / valid : 1.0;
+        double overlapEff = activeTiles > 0 ? effectiveTiles / activeTiles : 1.0;
         double baseRate = cropBaseRates.getOrDefault(
                 golem.getCropType(),
                 golem.getCropType().getDefaultBaseRatePerTile()
         );
 
-        golem.setValidTiles(valid);
+        golem.setValidTiles(activeTiles);
         golem.setOverlapEfficiency(overlapEff);
         golem.setSupportMultiplier(supportMult);
 

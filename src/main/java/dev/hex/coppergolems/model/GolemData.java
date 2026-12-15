@@ -49,6 +49,7 @@ public final class GolemData {
     private int progressA;
     private int progressB;
     private int progressC;
+    private int essenceCount;
 
     private UUID entityUuid;
 
@@ -121,6 +122,12 @@ public final class GolemData {
     public void setSupportMultiplier(double supportMultiplier) { this.supportMultiplier = supportMultiplier; }
 
     public CropType getCropType() { return cropType; }
+
+    public int getEssenceCount() { return essenceCount; }
+    public void setEssenceCount(int essenceCount) { this.essenceCount = Math.max(0, essenceCount); }
+    public void addEssence(int delta) {
+        if (delta > 0) this.essenceCount += delta;
+    }
     public void setCropType(CropType cropType) { this.cropType = cropType; }
 
     public int getPathA() { return pathA; }

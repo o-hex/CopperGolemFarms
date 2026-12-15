@@ -13,8 +13,11 @@ active-chest-trickle-ticks: 20
 # Fallback internal buffer slots on the Golem itself (scales up to 24 with Path C)
 internal-buffer-slots: 9
 
-# Rare drop chance (0.005 = 0.5%) for Prime Seeds on manual mature crop break
+# Rare drop chance (0.005 = 0.5%) for Crop Essence on manual mature crop break
 prime-seed-drop-chance: 0.005
+
+# Number of active crop tiles unlocked per infused Crop Essence
+tiles-per-essence: 8
 
 # Maximum number of placed Copper Golems per player (bypass: coppergolems.bypass.limit)
 max-golems-per-player: 20

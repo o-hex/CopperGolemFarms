@@ -23,8 +23,8 @@ public final class GolemRepository {
                 path_a, path_b, path_c, oc_a, oc_b, oc_c, radius,
                 chest_x, chest_y, chest_z, valid_tiles, cached_rate_per_sec,
                 last_flushed_millis, fractional_remainder, internal_buffer_count, entity_uuid, role, linked_chests, overflow_accumulator,
-                progress_a, progress_b, progress_c
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                progress_a, progress_b, progress_c, essence_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 crop_type=excluded.crop_type,
                 tier=excluded.tier,
@@ -49,7 +49,8 @@ public final class GolemRepository {
                 overflow_accumulator=excluded.overflow_accumulator,
                 progress_a=excluded.progress_a,
                 progress_b=excluded.progress_b,
-                progress_c=excluded.progress_c
+                progress_c=excluded.progress_c,
+                essence_count=excluded.essence_count
             """;
 
     private record GolemSnapshot(
@@ -82,7 +83,8 @@ public final class GolemRepository {
             int overflowAccumulator,
             int progressA,
             int progressB,
-            int progressC
+            int progressC,
+            int essenceCount
     ) {
         static GolemSnapshot from(GolemData g) {
             StringBuilder sb = new StringBuilder();
@@ -120,7 +122,8 @@ public final class GolemRepository {
                     g.getOverflowAccumulator(),
                     g.getProgressA(),
                     g.getProgressB(),
-                    g.getProgressC()
+                    g.getProgressC(),
+                    g.getEssenceCount()
             );
         }
     }
@@ -197,6 +200,7 @@ public final class GolemRepository {
             addColumnIfMissing(st, "progress_a", "INTEGER NOT NULL DEFAULT 0");
             addColumnIfMissing(st, "progress_b", "INTEGER NOT NULL DEFAULT 0");
             addColumnIfMissing(st, "progress_c", "INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "essence_count", "INTEGER NOT NULL DEFAULT 0");
 
             st.execute("""
                 CREATE TABLE IF NOT EXISTS shards (
@@ -297,6 +301,7 @@ public final class GolemRepository {
                 g.setProgressA(rs.getInt("progress_a"));
                 g.setProgressB(rs.getInt("progress_b"));
                 g.setProgressC(rs.getInt("progress_c"));
+                g.setEssenceCount(rs.getInt("essence_count"));
                 String roleRaw = rs.getString("role");
                 if ("SUPPORT".equalsIgnoreCase(roleRaw)) {
                     g.setRole(GolemData.Role.SUPPORT);
@@ -485,6 +490,7 @@ public final class GolemRepository {
         ps.setInt(28, s.progressA());
         ps.setInt(29, s.progressB());
         ps.setInt(30, s.progressC());
+        ps.setInt(31, s.essenceCount());
     }
 
     public void close() {

@@ -116,6 +116,7 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         }
 
         golemManager.setMaxGolemsPerPlayer(getConfig().getInt("max-golems-per-player", 20));
+        plotScanner.setTilesPerEssence(getConfig().getInt("tiles-per-essence", 8));
         getLogger().info("CopperGolemFarms enabled!");
     }
 
@@ -134,6 +135,7 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         seedManager.setDropChance(primeSeedDropChance);
         chestManager.updateSettings(internalBufferSlots, trickleTicks);
         plotScanner.updateSettings(verticalRadius, debounceMs, readCropBaseRates());
+        plotScanner.setTilesPerEssence(getConfig().getInt("tiles-per-essence", 8));
         golemManager.updateSettings(defaultRadius, verticalRadius);
         golemManager.setMaxGolemsPerPlayer(getConfig().getInt("max-golems-per-player", 20));
         golemManager.refreshAllDisplays();

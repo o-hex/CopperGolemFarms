@@ -25,6 +25,8 @@ golem:
   recycle-confirm: "<#F6C177>Shift + Left Click twice <#6E6762>within <#F3D5B5>5s <#6E6762>to <#E06C75>recycle <#6E6762>[ <#9C948E><italic>Resets to 0-0-0, refunds 75% Shards</italic> <#6E6762>]"
   recycle-success: "<#7BD389>Recycled <#FFF4E6>Copper Golem <#6E6762>— returned a fresh base golem."
   recycle-success-refund: "<#7BD389>Recycled <#FFF4E6>Copper Golem <#6E6762>— refunded <#C792EA>+{shards} Shards <#6E6762>and returned a fresh base golem."
+  essence-infused: "<#7BD389>Infused <#FFF4E6>+{amount} {crop} Essence <#6E6762>(<#F3D5B5>{cap} <#6E6762>max active tiles)"
+  essence-wrong-crop: "<#E06C75>This Golem is already attuned to <#FFF4E6>{crop} <#6E6762>[ <#9C948E><italic>Recycle it to switch crops</italic> <#6E6762>]"
   busy: "<#E06C75>Another player is currently managing this Copper Golem."
   upgrade-success: "<#7BD389>Unlocked <#FFF4E6>{upgrade}<#7BD389>!"
   upgrade-need-crops: "<#E06C75>Need <#F3D5B5>{cost} {crop} <#6E6762>to upgrade <#FFF4E6>{track}<#6E6762>."
@@ -36,8 +38,8 @@ golem:
   oc-fail-drop: "<#E06C75>✖ OVERCLOCK FAILED <#6E6762>— lost <#C792EA>{cost} Shards <#6E6762>and dropped <#E06C75>-1 OC <#6E6762>on <#FFF4E6>{track}<#6E6762>."
 
 seeds:
-  cannot-plant: "<#F6C177>Prime Seeds <#6E6762>cannot be planted <#6E6762>[ <#9C948E><italic>Keep them for Copper Golems</italic> <#6E6762>]"
-  rare-drop: "<#F6C177>★ Rare Drop! <#6E6762>You found a <#FFF4E6>Prime {crop} Seed<#6E6762>."
+  cannot-plant: "<#F6C177>Crop Essence <#6E6762>cannot be placed <#6E6762>[ <#9C948E><italic>Right-click a Copper Golem to infuse</italic> <#6E6762>]"
+  rare-drop: "<#F6C177>★ Rare Drop! <#6E6762>You found <#FFF4E6>{crop} Essence<#6E6762>."
 
 commands:
   reloaded: "<#7BD389>Reloaded <#FFF4E6>config.yml, items.yml, gui.yml & messages.yml<#7BD389>."

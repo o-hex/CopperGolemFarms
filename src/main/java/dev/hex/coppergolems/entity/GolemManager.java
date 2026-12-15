@@ -596,6 +596,10 @@ public final class GolemManager {
         return maxGolemsPerPlayer;
     }
 
+    public int getTilesPerEssence() {
+        return plotScanner.getTilesPerEssence();
+    }
+
     public int countOwnedGolems(UUID ownerUuid) {
         int count = 0;
         for (GolemData g : golemsById.values()) {

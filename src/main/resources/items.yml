@@ -18,8 +18,11 @@ items:
       - "<#6E6762>[ <#9C948E><italic>Right-click placed golem to manage & upgrade</italic> <#6E6762>]"
 
   prime_seed:
-    material: WHEAT_SEEDS
-    name: "<#F6C177>Prime {crop} Seed"
+    material: GLOWSTONE_DUST
+    name: "<#F6C177>{crop} Essence"
     lore:
       - ""
-      - "<#6E6762>[ <#9C948E><italic>Rare Copper Golem seed · Cannot be planted by hand</italic> <#6E6762>]"
+      - "<#F6C177>Right Click <#6E6762>a Copper Golem to <#FFF4E6>infuse <#6E6762>(<#F3D5B5>+8 tiles<#6E6762>)"
+      - "<#F6C177>Shift + Right Click <#6E6762>to <#FFF4E6>infuse entire stack"
+      - ""
+      - "<#6E6762>[ <#9C948E><italic>Attunes a Copper Golem to {crop} & expands active tile capacity</italic> <#6E6762>]"
