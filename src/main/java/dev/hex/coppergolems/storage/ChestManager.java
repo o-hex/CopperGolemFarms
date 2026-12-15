@@ -56,6 +56,8 @@ public final class ChestManager {
     private final EnumMap<CropType, ItemStack> condensedTemplates = new EnumMap<>(CropType.class);
     private final EnumMap<CropType, ItemStack> rawTemplates = new EnumMap<>(CropType.class);
     private final ItemStack hayBlockTemplate = new ItemStack(Material.HAY_BLOCK);
+    private final ItemStack bambooBlockTemplate = new ItemStack(Material.BAMBOO_BLOCK);
+    private final ItemStack melonBlockTemplate = new ItemStack(Material.MELON);
 
     private BukkitTask trickleTask;
 
@@ -232,10 +234,16 @@ public final class ChestManager {
                     remainingRaw -= added * SUPER_COMPACT_RATIO;
                 }
             } else {
-                // Auto-Compactor I (Path C >= 2): 9 Wheat -> 1 Hay Bale
-                if (effC >= 2 && golem.getCropType() == CropType.WHEAT && remainingRaw >= 9) {
-                    long bales = remainingRaw / 9;
-                    long added = addStacks(chestInv, hayBlockTemplate, bales);
+                // Auto-Compactor I (Path C >= 2): 9x vanilla compact block (Hay Bale / Bamboo Block / Melon)
+                ItemStack compactTemplate = switch (golem.getCropType()) {
+                    case WHEAT -> hayBlockTemplate;
+                    case BAMBOO -> bambooBlockTemplate;
+                    case MELON -> melonBlockTemplate;
+                    default -> null;
+                };
+                if (effC >= 2 && compactTemplate != null && remainingRaw >= 9) {
+                    long blocks = remainingRaw / 9;
+                    long added = addStacks(chestInv, compactTemplate, blocks);
                     depositedRaw += added * 9;
                     remainingRaw -= added * 9;
                 }

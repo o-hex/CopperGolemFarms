@@ -46,6 +46,9 @@ public final class GolemData {
     private double fractionalRemainder;
     private int internalBufferCount;
     private int overflowAccumulator;
+    private int progressA;
+    private int progressB;
+    private int progressC;
 
     private UUID entityUuid;
 
@@ -233,6 +236,35 @@ public final class GolemData {
 
     public int getOverflowAccumulator() { return overflowAccumulator; }
     public void setOverflowAccumulator(int overflowAccumulator) { this.overflowAccumulator = Math.max(0, overflowAccumulator); }
+
+    public int getProgressA() { return progressA; }
+    public int getProgressB() { return progressB; }
+    public int getProgressC() { return progressC; }
+    public void setProgressA(int v) { this.progressA = Math.max(0, v); }
+    public void setProgressB(int v) { this.progressB = Math.max(0, v); }
+    public void setProgressC(int v) { this.progressC = Math.max(0, v); }
+
+    public int getUpgradeProgress(UpgradeTree.Path path) {
+        return switch (path) {
+            case A -> progressA;
+            case B -> progressB;
+            case C -> progressC;
+        };
+    }
+
+    public void setUpgradeProgress(UpgradeTree.Path path, int value) {
+        int clamped = Math.max(0, value);
+        switch (path) {
+            case A -> progressA = clamped;
+            case B -> progressB = clamped;
+            case C -> progressC = clamped;
+        }
+    }
+
+    public void addUpgradeProgress(UpgradeTree.Path path, int delta) {
+        if (delta <= 0) return;
+        setUpgradeProgress(path, getUpgradeProgress(path) + delta);
+    }
 
     public UUID getEntityUuid() { return entityUuid; }
     public void setEntityUuid(UUID entityUuid) { this.entityUuid = entityUuid; }

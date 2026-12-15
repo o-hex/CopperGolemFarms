@@ -4,6 +4,7 @@ import dev.hex.coppergolems.economy.ShardManager;
 import dev.hex.coppergolems.entity.GolemManager;
 import dev.hex.coppergolems.item.CustomSeedManager;
 import dev.hex.coppergolems.math.UpgradeTree;
+import dev.hex.coppergolems.model.CropType;
 import dev.hex.coppergolems.model.GolemData;
 import dev.hex.coppergolems.storage.ChestManager;
 import dev.hex.coppergolems.util.MessageManager;
@@ -70,6 +71,7 @@ public final class GolemGui {
     private final GuiConfig guiConfig;
 
     private final Map<UUID, UUID> activeViewers = new HashMap<>();
+    private final Map<UUID, Long> pendingRecycleConfirm = new HashMap<>();
     private BukkitTask liveRefreshTask;
     private ItemStack darkGlass;
 
@@ -408,21 +410,30 @@ public final class GolemGui {
             buttonTitle = nextInfo.name();
             int cropCost = UpgradeTree.cropCostForNextLevel(base);
             long shardCost = UpgradeTree.shardCostForNextLevel(base);
-            int haveCrops = countCrops(player, golem.getCropType().getDropMaterial());
+            int deposited = golem.getUpgradeProgress(path);
+            int inInv = countCrops(player, golem.getCropType());
             long haveShards = shardManager.getShards(player.getUniqueId());
-            boolean affordable = haveCrops >= cropCost && haveShards >= shardCost;
+            boolean cropsReady = (deposited + inInv) >= cropCost;
+            boolean affordable = cropsReady && haveShards >= shardCost;
 
             upgradeLore.add(Component.text(nextInfo.description(), SAND).decoration(TextDecoration.ITALIC, false));
             upgradeLore.add(Component.text(effectSummary, MUTED).decoration(TextDecoration.ITALIC, false));
             upgradeLore.add(Component.empty());
-            upgradeLore.add(kv("Crops", haveCrops + " / " + cropCost, haveCrops >= cropCost ? MINT : CORAL));
+            String cropVal = deposited > 0
+                    ? String.format("%,d / %,d (+%,d inv)", deposited, cropCost, inInv)
+                    : String.format("%,d / %,d", inInv, cropCost);
+            upgradeLore.add(kv("Crops", cropVal, cropsReady ? MINT : (inInv > 0 ? SAND : CORAL)));
             if (shardCost > 0) {
                 upgradeLore.add(kv("Shards", haveShards + " / " + shardCost, haveShards >= shardCost ? VIOLET : CORAL));
             }
             upgradeLore.add(Component.empty());
-            upgradeLore.add(guiConfig.get(
-                    affordable ? "labels.click-to-upgrade" : "labels.insufficient-resources"
-            ));
+            if (affordable) {
+                upgradeLore.add(guiConfig.get("labels.click-to-upgrade"));
+            } else if (inInv > 0 && deposited < cropCost) {
+                upgradeLore.add(Component.text("Click to deposit crops", SAND).decoration(TextDecoration.ITALIC, false));
+            } else {
+                upgradeLore.add(guiConfig.get("labels.insufficient-resources"));
+            }
         } else if (completelyLockedTrack) {
             buttonTitle = trackName + " (Locked)";
             upgradeLore.add(guiConfig.get("labels.track-locked"));
@@ -605,6 +616,26 @@ public final class GolemGui {
         }
 
         if (slot == SLOT_PICKUP) {
+            if (isShiftClick) {
+                long now = System.currentTimeMillis();
+                Long lastClick = pendingRecycleConfirm.get(player.getUniqueId());
+                if (lastClick == null || now - lastClick > 5000L) {
+                    pendingRecycleConfirm.put(player.getUniqueId(), now);
+                    player.sendMessage(Component.text("Shift-Click Pick Up again within 5s to RECYCLE this Golem (resets to 0-0-0, refunds 75% Shards).", TextColor.fromHexString("#FF8C42")));
+                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.8f);
+                    return;
+                }
+                pendingRecycleConfirm.remove(player.getUniqueId());
+                player.closeInventory();
+                long refunded = golemManager.recycleGolem(player, golem);
+                if (refunded > 0) {
+                    shardManager.addShards(player.getUniqueId(), refunded);
+                }
+                player.sendMessage(Component.text("Recycled Golem! Returned a fresh base Golem" + (refunded > 0 ? " and refunded " + refunded + " Copper Shards." : "."), TextColor.fromHexString("#A6E3A1")));
+                player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.7f, 1.2f);
+                return;
+            }
+            pendingRecycleConfirm.remove(player.getUniqueId());
             player.closeInventory();
             golemManager.pickupGolem(player, golem);
             messages.send(player, "golem.picked-up");
@@ -724,29 +755,49 @@ public final class GolemGui {
         int cur = golem.getBaseLevel(path);
         int cropCost = UpgradeTree.cropCostForNextLevel(cur);
         long shardCost = UpgradeTree.shardCostForNextLevel(cur);
-        Material cropMat = golem.getCropType().getDropMaterial();
+        CropType cropType = golem.getCropType();
+        int depositedSoFar = golem.getUpgradeProgress(path);
+        int remainingNeeded = Math.max(0, cropCost - depositedSoFar);
 
-        if (countCrops(player, cropMat) < cropCost) {
-            messages.send(player, "golem.upgrade-need-crops", Map.of(
-                    "cost", String.valueOf(cropCost),
-                    "crop", TextUtil.formatCropName(golem.getCropType()),
-                    "track", UpgradeTree.trackTitle(path)
-            ));
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
-            return;
+        if (remainingNeeded > 0) {
+            int taken = consumeUpToCrops(player, cropType, remainingNeeded);
+            if (taken > 0) {
+                golem.addUpgradeProgress(path, taken);
+                depositedSoFar = golem.getUpgradeProgress(path);
+                golemManager.persist(golem);
+                if (depositedSoFar < cropCost) {
+                    player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.2f);
+                    player.sendMessage(Component.text(
+                            "Deposited +" + String.format("%,d", taken) + " " + TextUtil.formatCropName(cropType)
+                                    + " (" + String.format("%,d", depositedSoFar) + " / " + String.format("%,d", cropCost) + ")",
+                            TextColor.fromHexString("#F6C177")));
+                    open(player, golem);
+                    return;
+                }
+            } else {
+                messages.send(player, "golem.upgrade-need-crops", Map.of(
+                        "cost", String.format("%,d", remainingNeeded),
+                        "crop", TextUtil.formatCropName(cropType),
+                        "track", UpgradeTree.trackTitle(path)
+                ));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+                return;
+            }
         }
+
         if (shardCost > 0 && shardManager.getShards(player.getUniqueId()) < shardCost) {
             messages.send(player, "golem.upgrade-need-shards", Map.of("cost", String.valueOf(shardCost)));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+            open(player, golem);
             return;
         }
 
-        consumeCrops(player, cropMat, cropCost);
         if (shardCost > 0) {
             shardManager.spendShards(player.getUniqueId(), shardCost);
         }
 
         chestManager.flushToChest(golem, System.currentTimeMillis(), false);
+        golem.setUpgradeProgress(path, 0);
         golem.setBaseLevel(path, cur + 1);
         applyUpgradeRescan(golem, path);
         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
@@ -815,31 +866,85 @@ public final class GolemGui {
                 && !golemManager.isGolemItem(item);
     }
 
-    private int countCrops(Player player, Material mat) {
+    private static Material compactBlockFor(CropType cropType) {
+        return switch (cropType) {
+            case WHEAT -> Material.HAY_BLOCK;
+            case BAMBOO -> Material.BAMBOO_BLOCK;
+            case MELON -> Material.MELON;
+            default -> null;
+        };
+    }
+
+    private int countCrops(Player player, CropType cropType) {
         int total = 0;
+        Material dropMat = cropType.getDropMaterial();
+        Material compactBlock = compactBlockFor(cropType);
         for (ItemStack item : player.getInventory().getContents()) {
-            if (isEligiblePlainCrop(item, mat)) {
+            if (item == null) continue;
+            if (isEligiblePlainCrop(item, dropMat)) {
                 total += item.getAmount();
+            } else if (compactBlock != null && item.getType() == compactBlock && !item.hasItemMeta()) {
+                total += item.getAmount() * 9;
+            } else if (item.getType() == dropMat && chestManager.isCondensedCrop(item)) {
+                total += item.getAmount() * 64;
             }
         }
         return total;
     }
 
-    private void consumeCrops(Player player, Material mat, int needed) {
-        int remaining = needed;
+    /**
+     * Consumes up to {@code maxNeeded} raw-equivalent crops from the player's inventory,
+     * accepting plain crops (1x), Hay Bales (9x for Wheat), and Condensed Crops (64x).
+     */
+    private int consumeUpToCrops(Player player, CropType cropType, int maxNeeded) {
+        int remaining = maxNeeded;
+        int takenTotal = 0;
+        Material dropMat = cropType.getDropMaterial();
         ItemStack[] contents = player.getInventory().getContents();
+
+        // 1. Plain raw crops (1x)
         for (int i = 0; i < contents.length && remaining > 0; i++) {
             ItemStack item = contents[i];
-            if (isEligiblePlainCrop(item, mat)) {
+            if (isEligiblePlainCrop(item, dropMat)) {
                 int take = Math.min(remaining, item.getAmount());
                 item.setAmount(item.getAmount() - take);
-                if (item.getAmount() <= 0) {
-                    contents[i] = null;
-                }
+                if (item.getAmount() <= 0) contents[i] = null;
                 remaining -= take;
+                takenTotal += take;
             }
         }
+        // 2. Vanilla 9x compact blocks (Hay Bale / Bamboo Block / Melon Block)
+        Material compactBlock = compactBlockFor(cropType);
+        if (compactBlock != null && remaining >= 9) {
+            for (int i = 0; i < contents.length && remaining >= 9; i++) {
+                ItemStack item = contents[i];
+                if (item != null && item.getType() == compactBlock && !item.hasItemMeta()) {
+                    int maxBlocks = remaining / 9;
+                    int takeBlocks = Math.min(maxBlocks, item.getAmount());
+                    item.setAmount(item.getAmount() - takeBlocks);
+                    if (item.getAmount() <= 0) contents[i] = null;
+                    remaining -= takeBlocks * 9;
+                    takenTotal += takeBlocks * 9;
+                }
+            }
+        }
+        // 3. Condensed Crops (64x)
+        if (remaining >= 64) {
+            for (int i = 0; i < contents.length && remaining >= 64; i++) {
+                ItemStack item = contents[i];
+                if (item != null && item.getType() == dropMat && chestManager.isCondensedCrop(item)) {
+                    int maxCond = remaining / 64;
+                    int takeCond = Math.min(maxCond, item.getAmount());
+                    item.setAmount(item.getAmount() - takeCond);
+                    if (item.getAmount() <= 0) contents[i] = null;
+                    remaining -= takeCond * 64;
+                    takenTotal += takeCond * 64;
+                }
+            }
+        }
+
         player.getInventory().setContents(contents);
+        return takenTotal;
     }
 
     private static Component kv(String key, String value, TextColor valueColor) {

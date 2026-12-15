@@ -348,6 +348,53 @@ public final class GolemManager {
         }
     }
 
+    /**
+     * Recycles a placed Golem: removes it, returns a fresh 0-0-0 Golem item,
+     * and returns 75% of the Shards spent on its base T4/T5 upgrades.
+     */
+    public long recycleGolem(Player player, GolemData golem) {
+        if (!golemsById.remove(golem.getId(), golem)) {
+            return 0L;
+        }
+        plotScanner.cancelPendingScan(golem.getId());
+        chestManager.flushToChest(golem, System.currentTimeMillis(), false);
+        chestManager.unregisterChestLink(golem);
+        spatialIndex.remove(golem);
+
+        if (golem.getEntityUuid() != null) {
+            entityToGolem.remove(golem.getEntityUuid());
+            Entity ent = Bukkit.getEntity(golem.getEntityUuid());
+            if (ent != null) {
+                ent.remove();
+            }
+        }
+        removeDisplay(golem.getId());
+        repository.deleteAsync(golem.getId());
+
+        long spentShards = 0L;
+        for (UpgradeTree.Path p : UpgradeTree.Path.values()) {
+            int lvl = golem.getBaseLevel(p);
+            for (int t = 0; t < lvl; t++) {
+                spentShards += UpgradeTree.shardCostForNextLevel(t);
+            }
+        }
+        long refundShards = (spentShards * 75L) / 100L;
+
+        ItemStack fresh = createGolemItem(
+                golem.getRole(),
+                golem.getCropType(),
+                0, 0, 0,
+                0, 0, 0,
+                golem.getInternalBufferCount()
+        );
+        rescanNeighbors(golem);
+        Map<Integer, ItemStack> leftover = player.getInventory().addItem(fresh);
+        for (ItemStack rem : leftover.values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), rem);
+        }
+        return refundShards;
+    }
+
     public void updateRadiusAndRescan(GolemData golem) {
         chestManager.flushToChest(golem, System.currentTimeMillis(), false);
         spatialIndex.remove(golem);

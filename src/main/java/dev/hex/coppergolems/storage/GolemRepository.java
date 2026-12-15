@@ -22,8 +22,9 @@ public final class GolemRepository {
                 id, owner_uuid, world_name, x, y, z, crop_type, tier,
                 path_a, path_b, path_c, oc_a, oc_b, oc_c, radius,
                 chest_x, chest_y, chest_z, valid_tiles, cached_rate_per_sec,
-                last_flushed_millis, fractional_remainder, internal_buffer_count, entity_uuid, role, linked_chests, overflow_accumulator
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                last_flushed_millis, fractional_remainder, internal_buffer_count, entity_uuid, role, linked_chests, overflow_accumulator,
+                progress_a, progress_b, progress_c
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 crop_type=excluded.crop_type,
                 tier=excluded.tier,
@@ -45,7 +46,10 @@ public final class GolemRepository {
                 entity_uuid=excluded.entity_uuid,
                 role=excluded.role,
                 linked_chests=excluded.linked_chests,
-                overflow_accumulator=excluded.overflow_accumulator
+                overflow_accumulator=excluded.overflow_accumulator,
+                progress_a=excluded.progress_a,
+                progress_b=excluded.progress_b,
+                progress_c=excluded.progress_c
             """;
 
     private record GolemSnapshot(
@@ -75,7 +79,10 @@ public final class GolemRepository {
             String entityUuid,
             String role,
             String linkedChests,
-            int overflowAccumulator
+            int overflowAccumulator,
+            int progressA,
+            int progressB,
+            int progressC
     ) {
         static GolemSnapshot from(GolemData g) {
             StringBuilder sb = new StringBuilder();
@@ -110,7 +117,10 @@ public final class GolemRepository {
                     g.getEntityUuid() != null ? g.getEntityUuid().toString() : null,
                     g.getRole().name(),
                     sb.toString(),
-                    g.getOverflowAccumulator()
+                    g.getOverflowAccumulator(),
+                    g.getProgressA(),
+                    g.getProgressB(),
+                    g.getProgressC()
             );
         }
     }
@@ -184,6 +194,9 @@ public final class GolemRepository {
             addColumnIfMissing(st, "role", "TEXT NOT NULL DEFAULT 'HARVESTER'");
             addColumnIfMissing(st, "linked_chests", "TEXT");
             addColumnIfMissing(st, "overflow_accumulator", "INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "progress_a", "INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "progress_b", "INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "progress_c", "INTEGER NOT NULL DEFAULT 0");
 
             st.execute("""
                 CREATE TABLE IF NOT EXISTS shards (
@@ -281,6 +294,9 @@ public final class GolemRepository {
                         cx, cy, cz, validTiles, rate, lastFlushed, rem, buf, entUuid
                 );
                 g.setOverflowAccumulator(overflowAcc);
+                g.setProgressA(rs.getInt("progress_a"));
+                g.setProgressB(rs.getInt("progress_b"));
+                g.setProgressC(rs.getInt("progress_c"));
                 String roleRaw = rs.getString("role");
                 if ("SUPPORT".equalsIgnoreCase(roleRaw)) {
                     g.setRole(GolemData.Role.SUPPORT);
@@ -466,6 +482,9 @@ public final class GolemRepository {
         ps.setString(25, s.role());
         ps.setString(26, s.linkedChests());
         ps.setInt(27, s.overflowAccumulator());
+        ps.setInt(28, s.progressA());
+        ps.setInt(29, s.progressB());
+        ps.setInt(30, s.progressC());
     }
 
     public void close() {
