@@ -1,104 +1,113 @@
 # ==============================================================================
 # CopperGolemFarms — Complete GUI Configuration (MiniMessage format)
 # Run `/golem reload` after editing to apply changes live.
+#
+# Palette ("Copper & Patina"):
+#   Header / Brand : <#E08E45> (Warm Copper)
+#   Keybind / Hint : <#F6C177> (Burnished Gold)
+#   Action / Focus : <#FFF4E6> (Warm White)
+#   Data / Values  : <#F3D5B5> (Cream)
+#   Connector      : <#6E6762> (Muted Slate)
+#   Notes / Quotes : <#9C948E> (Soft Ash, italic inside <#6E6762>[ ... ])
+#   Success / Go   : <#7BD389> (Verdigris Patina)
+#   Shards         : <#C792EA> (Amethyst)
+#   Overclock      : <#7CC6FE> (Electric Cyan)
+#   Error / Locked : <#E06C75> (Oxidized Coral)
 # ==============================================================================
 
 titles:
-  main: "<#E08E45>Copper Golem · {crop}"
+  main: "<#E08E45>Copper Golem <#6E6762>· <#F3D5B5>{crop}"
   buffer: "<#E08E45>Golem Buffer"
 
 buttons:
   chest-status:
     name: "<#E08E45>Copper Chest"
     lore-linked:
-      - "<#A89F96>Status: {status}"
-      - "<#A89F96>Place Copper Chests inside Logistics range to expand"
+      - "<#6E6762>Status: {status}"
+      - ""
+      - "<#6E6762>[ <#9C948E><italic>Place Copper Chests inside Logistics range to expand</italic> <#6E6762>]"
     lore-unlinked:
-      - "<#A89F96>Status: <#E06C75>Not Linked"
-      - "<#A89F96>Place Copper Chests inside Logistics range to link"
+      - "<#6E6762>Status: <#E06C75>Not Linked"
+      - ""
+      - "<#6E6762>[ <#9C948E><italic>Place a Copper Chest inside Logistics range to link</italic> <#6E6762>]"
 
   production-stats:
     name: "<#E08E45>Production Stats"
     lore:
-      - "<#A89F96>Crop: <#F3D5B5>{crop}"
-      - "<#A89F96>Range: <#F3D5B5>{range} ({tiles} tiles)"
-      - "<#A89F96>Overlap Efficiency: {overlap}"
-      - "<#A89F96>Support Boost: {boost}"
-      - "<#A89F96>Output: <#7BD389>{rate_sec}/s ({rate_hr}/hr)"
-      - "<#A89F96>Overclocks: <#F6C177>+{oc}"
+      - "<#6E6762>Crop: <#F3D5B5>{crop}"
+      - "<#6E6762>Range: <#F3D5B5>{range} <#6E6762>(<#F3D5B5>{tiles} <#6E6762>tiles)"
+      - "<#6E6762>Overlap: {overlap}"
+      - "<#6E6762>Support: {boost}"
+      - "<#6E6762>Output: <#7BD389>{rate_sec}/s <#6E6762>(<#F3D5B5>{rate_hr}/hr<#6E6762>)"
+      - "<#6E6762>Overclocks: <#7CC6FE>+{oc}"
       - ""
-      - "<#F6C177>Click to preview radius (10s)"
+      - "<#F6C177>Left Click <#6E6762>to <#FFF4E6>preview <#6E6762>work radius <#6E6762>(<#F3D5B5>10s<#6E6762>)"
 
   support-stats:
     name: "<#7CC6FE>Support Aura Stats"
     lore:
-      - "<#A89F96>Role: <#7CC6FE>Support Aura"
-      - "<#A89F96>Aura Range: <#F3D5B5>{range} blocks"
-      - "<#A89F96>Aura Boost: <#7BD389>+{aura_pct}% speed"
-      - "<#A89F96>Harvesters in Range: <#F3D5B5>{boosted}"
+      - "<#6E6762>Role: <#7CC6FE>Support Aura"
+      - "<#6E6762>Range: <#F3D5B5>{range} <#6E6762>blocks"
+      - "<#6E6762>Boost: <#7BD389>+{aura_pct}% <#6E6762>speed"
+      - "<#6E6762>Harvesters: <#F3D5B5>{boosted} <#6E6762>in range"
       - ""
-      - "<#F6C177>Click to preview radius (10s)"
+      - "<#F6C177>Left Click <#6E6762>to <#FFF4E6>preview <#6E6762>aura radius <#6E6762>(<#F3D5B5>10s<#6E6762>)"
 
   internal-buffer:
-    name: "<#F3D5B5>Internal Buffer"
+    name: "<#E08E45>Internal Buffer"
     lore:
-      - "<#A89F96>Stored: {stored} / {max} items"
+      - "<#6E6762>Stored: <#F3D5B5>{stored} <#6E6762>/ <#F3D5B5>{max} <#6E6762>items"
       - ""
-      - "<#F3D5B5>Click to open buffer"
-      - "<#F6C177>Shift-click to Collect All"
+      - "<#F6C177>Left Click <#6E6762>to <#FFF4E6>open <#6E6762>buffer screen"
+      - "<#F6C177>Shift + Left Click <#6E6762>to <#FFF4E6>collect all <#6E6762>items"
 
   shards:
-    name: "<#C792EA>Shards"
+    name: "<#C792EA>Copper Shards"
     lore:
-      - "<#A89F96>Balance: <#C792EA>{shards}"
-      - "<#A89F96>Used for tier breakthroughs & Overclocking"
+      - "<#6E6762>Balance: <#C792EA>{shards}"
+      - ""
+      - "<#6E6762>[ <#9C948E><italic>Used for Tier IV–V breakthroughs & Overclocking</italic> <#6E6762>]"
 
   pickup:
     name: "<#E06C75>Pick Up Golem"
     lore:
       - ""
-      - "<yellow>Left Click <dark_gray>to <white>pick up <dark_gray>the golem into your inventory"
-      - "<dark_gray><italic>All upgrades and overclocks will be preserved</italic>"
+      - "<#F6C177>Left Click <#6E6762>to <#FFF4E6>pick up <#6E6762>the golem into your inventory"
+      - "<#9C948E><italic>All upgrades and overclocks will be preserved</italic>"
       - ""
-      - "<yellow>Shift + Left Click twice <dark_gray>to <white>recycle <dark_gray>the golem"
-      - "<dark_gray>[ <gray><italic>Returns 75% of the shards you spent on upgrades</italic> <dark_gray>]"
+      - "<#F6C177>Shift + Left Click twice <#6E6762>to <#FFF4E6>recycle <#6E6762>the golem"
+      - "<#6E6762>[ <#9C948E><italic>Returns 75% of the shards you spent on upgrades</italic> <#6E6762>]"
 
   back:
     name: "<#F3D5B5>Back to Upgrades"
-    lore: []
+    lore:
+      - "<#F6C177>Left Click <#6E6762>to <#FFF4E6>return <#6E6762>to the main menu"
 
   collect-all:
     name: "<#7BD389>Collect All Buffer"
     lore:
-      - "<#A89F96>Stored: {stored} / {max}"
+      - "<#6E6762>Stored: <#F3D5B5>{stored} <#6E6762>/ <#F3D5B5>{max}"
+      - ""
+      - "<#F6C177>Left Click <#6E6762>to <#FFF4E6>withdraw <#6E6762>all buffered items"
 
   locked-buffer-slot:
     name: "<#E06C75>Locked Buffer Slot"
     lore:
-      - "<#A89F96>Upgrade Logistics to unlock"
+      - "<#6E6762>[ <#9C948E><italic>Upgrade Logistics to unlock more buffer slots</italic> <#6E6762>]"
 
 labels:
-  owned: "<#7BD389>Owned"
-  locked: "<#E06C75>Locked"
-  click-to-upgrade: "<#7BD389>Click to upgrade"
-  insufficient-resources: "<#E06C75>Insufficient resources"
-  max-tier-reached: "<#F6C177>Max tier reached"
+  owned: "<#7BD389>✔ Owned"
+  locked: "<#E06C75>✖ Locked"
+  click-to-upgrade: "<#F6C177>Left Click <#6E6762>to <#FFF4E6>upgrade"
+  insufficient-resources: "<#E06C75>✖ Insufficient resources"
+  max-tier-reached: "<#7BD389>★ Max tier reached"
   crosspath-limit: "<#F6C177>Crosspath limit reached"
   track-locked: "<#E06C75>Track locked by other upgrades"
   oc-locked-lore:
-    - "<#A89F96>Max out all available upgrades"
-    - "<#A89F96>to unlock Overclocking"
-  oc-unlocked-lore:
-    - "<#F3D5B5>{desc}"
-    - ""
-    - "<#A89F96>Current OC: <#7CC6FE>+{oc}"
-    - "<#A89F96>Shard Cost: {shards_have} / {shards_cost}"
-    - "<#A89F96>Success Rate: {chance}%"
-    - "<#E06C75>Fail: Lose Shards & -1 OC (base safe)"
-    - ""
-    - "{action}"
-  oc-click-gamble: "<#F6C177>Click to gamble Overclock"
-  oc-not-enough-shards: "<#E06C75>Not enough Shards"
+    - "<#6E6762>[ <#9C948E><italic>Max out all available upgrades to unlock Overclocking</italic> <#6E6762>]"
+  oc-risk-warning: "<#6E6762>[ <#E06C75><italic>Failure consumes Shards and drops -1 OC</italic> <#6E6762>]"
+  oc-click-gamble: "<#F6C177>Left Click <#6E6762>to <#7CC6FE>gamble Overclock"
+  oc-not-enough-shards: "<#E06C75>✖ Not enough Shards"
 
 tracks:
   A:
