@@ -411,7 +411,7 @@ public final class GolemGui {
             int cropCost = UpgradeTree.cropCostForNextLevel(base);
             long shardCost = UpgradeTree.shardCostForNextLevel(base);
             int deposited = golem.getUpgradeProgress(path);
-            int inInv = countCrops(player, golem.getCropType());
+            int inInv = countCrops(player, golem);
             long haveShards = shardManager.getShards(player.getUniqueId());
             boolean cropsReady = (deposited + inInv) >= cropCost;
             boolean affordable = cropsReady && haveShards >= shardCost;
@@ -757,12 +757,12 @@ public final class GolemGui {
         int cur = golem.getBaseLevel(path);
         int cropCost = UpgradeTree.cropCostForNextLevel(cur);
         long shardCost = UpgradeTree.shardCostForNextLevel(cur);
-        CropType cropType = golem.getCropType();
+        String cropLabel = golem.isSupport() ? "Any Crop" : TextUtil.formatCropName(golem.getCropType());
         int depositedSoFar = golem.getUpgradeProgress(path);
         int remainingNeeded = Math.max(0, cropCost - depositedSoFar);
 
         if (remainingNeeded > 0) {
-            int taken = consumeUpToCrops(player, cropType, remainingNeeded);
+            int taken = consumeUpToCrops(player, golem, remainingNeeded);
             if (taken > 0) {
                 golem.addUpgradeProgress(path, taken);
                 depositedSoFar = golem.getUpgradeProgress(path);
@@ -771,7 +771,7 @@ public final class GolemGui {
                     player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.2f);
                     messages.send(player, "golem.deposit-progress", Map.of(
                             "added", String.format("%,d", taken),
-                            "crop", TextUtil.formatCropName(cropType),
+                            "crop", cropLabel,
                             "deposited", String.format("%,d", depositedSoFar),
                             "cost", String.format("%,d", cropCost)
                     ));
@@ -781,7 +781,7 @@ public final class GolemGui {
             } else {
                 messages.send(player, "golem.upgrade-need-crops", Map.of(
                         "cost", String.format("%,d", remainingNeeded),
-                        "crop", TextUtil.formatCropName(cropType),
+                        "crop", cropLabel,
                         "track", UpgradeTree.trackTitle(path)
                 ));
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
@@ -877,6 +877,32 @@ public final class GolemGui {
             case MELON -> Material.MELON;
             default -> null;
         };
+    }
+
+    private int countCrops(Player player, GolemData golem) {
+        if (golem.isSupport()) {
+            int total = 0;
+            for (CropType ct : CropType.values()) {
+                total += countCrops(player, ct);
+            }
+            return total;
+        }
+        return countCrops(player, golem.getCropType());
+    }
+
+    private int consumeUpToCrops(Player player, GolemData golem, int maxNeeded) {
+        if (golem.isSupport()) {
+            int remaining = maxNeeded;
+            int taken = 0;
+            for (CropType ct : CropType.values()) {
+                if (remaining <= 0) break;
+                int got = consumeUpToCrops(player, ct, remaining);
+                taken += got;
+                remaining -= got;
+            }
+            return taken;
+        }
+        return consumeUpToCrops(player, golem.getCropType(), maxNeeded);
     }
 
     private int countCrops(Player player, CropType cropType) {

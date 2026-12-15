@@ -56,7 +56,12 @@ buttons:
   pickup:
     name: "<#E06C75>Pick Up Golem"
     lore:
-      - "<#A89F96>Preserves all upgrades, overclocks & buffer"
+      - ""
+      - "<yellow>Left Click <dark_gray>to <white>pick up <dark_gray>the golem into your inventory"
+      - "<dark_gray><italic>All upgrades and overclocks will be preserved</italic>"
+      - ""
+      - "<yellow>Shift + Left Click twice <dark_gray>to <white>recycle <dark_gray>the golem"
+      - "<dark_gray>[ <gray><italic>Returns 75% of the shards you spent on upgrades</italic> <dark_gray>]"
 
   back:
     name: "<#F3D5B5>Back to Upgrades"
@@ -99,9 +104,9 @@ tracks:
   A:
     title: "Harvest Speed"
     tiers:
-      1: { name: "Harvest Speed I", desc: "Harvest speed: 1.35x" }
-      2: { name: "Harvest Speed II", desc: "Harvest speed: 1.70x" }
-      3: { name: "Harvest Speed III", desc: "Harvest speed: 2.30x" }
+      1: { name: "Harvest Speed I", desc: "Harvest speed: 1.45x" }
+      2: { name: "Harvest Speed II", desc: "Harvest speed: 1.90x" }
+      3: { name: "Harvest Speed III", desc: "Harvest speed: 3.00x" }
       4: { name: "Harvest Speed IV", desc: "Harvest speed: 4.70x" }
       5: { name: "Harvest Speed V", desc: "Harvest speed: 6.82x" }
       oc: { name: "Overclock · Harvest Speed", desc: "+45% speed + bonus scaling per OC" }
