@@ -138,25 +138,22 @@ public final class GolemListener implements Listener {
         Player player = event.getPlayer();
         GolemData golem = opt.get();
 
-        // Check if holding Crop Essence to infuse into a Harvester Golem
+        // Check if holding Crop Essence to attune an unattuned Harvester Golem
         ItemStack held = player.getInventory().getItemInMainHand();
         Optional<dev.hex.coppergolems.model.CropType> essenceCropOpt = seedManager.getSeedCrop(held);
         if (essenceCropOpt.isPresent() && !golem.isSupport()) {
             dev.hex.coppergolems.model.CropType essenceCrop = essenceCropOpt.get();
-            if (golem.getEssenceCount() > 0 && golem.getCropType() != essenceCrop) {
+            if (golem.getEssenceCount() > 0) {
                 messages.send(player, "golem.essence-wrong-crop", Map.of(
                         "crop", TextUtil.formatCropName(golem.getCropType())
                 ));
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
                 return;
             }
-            int toInfuse = player.isSneaking() ? held.getAmount() : 1;
-            if (golem.getEssenceCount() == 0) {
-                golem.setCropType(essenceCrop);
-            }
-            golem.addEssence(toInfuse);
+            golem.setCropType(essenceCrop);
+            golem.setEssenceCount(1);
             if (player.getGameMode() != org.bukkit.GameMode.CREATIVE) {
-                held.setAmount(held.getAmount() - toInfuse);
+                held.setAmount(held.getAmount() - 1);
                 player.getInventory().setItemInMainHand(held.getAmount() > 0 ? held : null);
             }
             golemManager.revalidateIfStale(golem);
@@ -167,11 +164,8 @@ public final class GolemListener implements Listener {
                     event.getRightClicked().getLocation().add(0, 1.0, 0),
                     10, 0.35, 0.35, 0.35, 0.05
             );
-            int maxCap = golem.getEssenceCount() * golemManager.getTilesPerEssence();
             messages.send(player, "golem.essence-infused", Map.of(
-                    "amount", String.valueOf(toInfuse),
-                    "crop", TextUtil.formatCropName(essenceCrop),
-                    "cap", String.valueOf(maxCap)
+                    "crop", TextUtil.formatCropName(essenceCrop)
             ));
             return;
         }

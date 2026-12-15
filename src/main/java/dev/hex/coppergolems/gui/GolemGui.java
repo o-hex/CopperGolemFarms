@@ -278,10 +278,9 @@ public final class GolemGui {
             String boostStr = (golem.getSupportMultiplier() > 1.005 ? "<#7CC6FE>" : "<#A89F96>")
                     + String.format(Locale.ROOT, "+%.0f%%", (golem.getSupportMultiplier() - 1.0) * 100.0);
             int essCount = golem.getEssenceCount();
-            int essCap = essCount * golemManager.getTilesPerEssence();
             String essStr = essCount > 0
-                    ? "<#F6C177>" + essCount + " <#6E6762>(<#F3D5B5>" + essCap + " <#6E6762>max tiles)"
-                    : "<#E06C75>0 <#6E6762>(<#F6C177>Right-Click with Essence!<#6E6762>)";
+                    ? "<#7BD389>Attuned"
+                    : "<#E06C75>Unattuned <#6E6762>(<#F6C177>Right-Click with Essence!<#6E6762>)";
             prodLore = guiConfig.getList("buttons.production-stats.lore", Map.of(
                     "crop", essCount > 0 ? niceCrop : "Unattuned",
                     "range", plotSide + "x" + plotSide,
@@ -844,10 +843,20 @@ public final class GolemGui {
 
         int totalOc = golem.getTotalOverclocks();
         long cost = UpgradeTree.overclockShardCost(totalOc);
+        if (!golem.isSupport() && !hasEssence(player, golem.getCropType())) {
+            messages.send(player, "golem.oc-need-essence", Map.of(
+                    "crop", TextUtil.formatCropName(golem.getCropType())
+            ));
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+            return;
+        }
         if (!shardManager.spendShards(player.getUniqueId(), cost)) {
             messages.send(player, "golem.oc-need-shards", Map.of("cost", String.valueOf(cost)));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
             return;
+        }
+        if (!golem.isSupport()) {
+            consumeOneEssence(player, golem.getCropType());
         }
 
         chestManager.flushToChest(golem, System.currentTimeMillis(), false);
@@ -881,6 +890,28 @@ public final class GolemGui {
             }
         }
         open(player, golem);
+    }
+
+    private boolean hasEssence(Player player, CropType cropType) {
+        for (ItemStack item : player.getInventory().getContents()) {
+            if (item != null && seedManager.getSeedCrop(item).map(c -> c == cropType).orElse(false)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void consumeOneEssence(Player player, CropType cropType) {
+        ItemStack[] contents = player.getInventory().getContents();
+        for (int i = 0; i < contents.length; i++) {
+            ItemStack item = contents[i];
+            if (item != null && seedManager.getSeedCrop(item).map(c -> c == cropType).orElse(false)) {
+                item.setAmount(item.getAmount() - 1);
+                if (item.getAmount() <= 0) contents[i] = null;
+                player.getInventory().setContents(contents);
+                return;
+            }
+        }
     }
 
     private boolean isEligiblePlainCrop(ItemStack item, Material mat) {

@@ -265,12 +265,9 @@ public final class PlotScanner {
             effectiveTiles = valid;
         }
 
-        // Cap active tiles by infused Crop Essence capacity (essenceCount * tilesPerEssence)
-        int maxActive = golem.getEssenceCount() * tilesPerEssence;
-        int activeTiles = Math.min(valid, maxActive);
-        if (valid > activeTiles && valid > 0) {
-            effectiveTiles *= (double) activeTiles / (double) valid;
-        } else if (activeTiles <= 0) {
+        // Require 1 infused Crop Essence to attune/activate the Golem (no per-tile cap)
+        int activeTiles = golem.getEssenceCount() > 0 ? valid : 0;
+        if (activeTiles <= 0) {
             effectiveTiles = 0.0;
         }
 

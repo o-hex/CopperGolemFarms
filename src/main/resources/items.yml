@@ -22,7 +22,6 @@ items:
     name: "<#F6C177>{crop} Essence"
     lore:
       - ""
-      - "<#F6C177>Right Click <#6E6762>a Copper Golem to <#FFF4E6>infuse <#6E6762>(<#F3D5B5>+8 tiles<#6E6762>)"
-      - "<#F6C177>Shift + Right Click <#6E6762>to <#FFF4E6>infuse entire stack"
+      - "<#F6C177>Right Click <#6E6762>an unattuned Golem to <#FFF4E6>attune <#6E6762>it to <#F3D5B5>{crop}"
       - ""
-      - "<#6E6762>[ <#9C948E><italic>Attunes a Copper Golem to {crop} & expands active tile capacity</italic> <#6E6762>]"
+      - "<#6E6762>[ <#9C948E><italic>Also required (1x) per Overclock attempt</italic> <#6E6762>]"

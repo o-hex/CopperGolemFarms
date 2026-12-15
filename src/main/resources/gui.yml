@@ -107,7 +107,7 @@ labels:
   oc-locked-lore:
     - "<#6E6762>[ <#9C948E><italic>Max out all available upgrades to unlock Overclocking</italic> <#6E6762>]"
   oc-risk-warning: "<#6E6762>[ <#E06C75><italic>Failure consumes Shards and drops -1 OC</italic> <#6E6762>]"
-  oc-click-gamble: "<#F6C177>Left Click <#6E6762>to <#7CC6FE>gamble Overclock"
+  oc-click-gamble: "<#F6C177>Left Click <#6E6762>to <#7CC6FE>attempt Overclock"
   oc-not-enough-shards: "<#E06C75>✖ Not enough Shards"
 
 tracks:
