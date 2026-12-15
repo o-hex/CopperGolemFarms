@@ -95,7 +95,15 @@ public final class GolemListener implements Listener {
         if (!target.isPassable() || golemManager.hasGolemAt(target.getLocation())) {
             return;
         }
-        GolemData placed = golemManager.placeGolem(event.getPlayer(), target.getLocation(), item);
+        Player placer = event.getPlayer();
+        int maxAllowed = golemManager.getMaxGolemsPerPlayer();
+        if (!placer.hasPermission("coppergolems.bypass.limit")
+                && golemManager.countOwnedGolems(placer.getUniqueId()) >= maxAllowed) {
+            messages.send(placer, "golem.limit-reached", Map.of("max", String.valueOf(maxAllowed)));
+            placer.playSound(placer.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+            return;
+        }
+        GolemData placed = golemManager.placeGolem(placer, target.getLocation(), item);
         if (event.getPlayer().getGameMode() != org.bukkit.GameMode.CREATIVE) {
             ItemStack handItem = event.getPlayer().getInventory().getItem(hand);
             if (handItem != null && handItem.getAmount() > 0) {
@@ -224,8 +232,15 @@ public final class GolemListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockSpread(BlockSpreadEvent event) {
-        if (shouldCancelStalkGrowth(event.getBlock(), event.getNewState().getType())) {
+        Material newType = event.getNewState().getType();
+        Block block = event.getBlock();
+        if (shouldCancelStalkGrowth(block, newType)) {
             event.setCancelled(true);
+            return;
+        }
+        if (newType == Material.BAMBOO && (block.getType() == Material.BAMBOO_SAPLING
+                || block.getRelative(0, -1, 0).getType() == Material.BAMBOO_SAPLING)) {
+            golemManager.onBlockChanged(block, false);
         }
     }
 

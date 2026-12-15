@@ -78,6 +78,7 @@ public final class GolemManager {
 
     private volatile int defaultRadius;
     private volatile int verticalRadius;
+    private volatile int maxGolemsPerPlayer = 20;
     private final Random random = new Random();
     private BukkitTask visualTask;
     private BukkitTask ambientParticleTask;
@@ -587,6 +588,68 @@ public final class GolemManager {
         return false;
     }
 
+    public void setMaxGolemsPerPlayer(int max) {
+        this.maxGolemsPerPlayer = Math.max(1, max);
+    }
+
+    public int getMaxGolemsPerPlayer() {
+        return maxGolemsPerPlayer;
+    }
+
+    public int countOwnedGolems(UUID ownerUuid) {
+        int count = 0;
+        for (GolemData g : golemsById.values()) {
+            if (ownerUuid.equals(g.getOwnerUuid())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Nurtures immature Bamboo saplings (BAMBOO_SAPLING -> BAMBOO) and unattached Melon/Pumpkin stems
+     * (ages stem +1) so newly planted plots visibly come alive instead of sitting idle.
+     */
+    private boolean tryNurtureSproutOrStem(GolemData golem, Entity entity, World world) {
+        Material sproutMat = switch (golem.getCropType()) {
+            case BAMBOO -> Material.BAMBOO_SAPLING;
+            case MELON -> Material.MELON_STEM;
+            case PUMPKIN -> Material.PUMPKIN_STEM;
+            default -> null;
+        };
+        if (sproutMat == null) return false;
+
+        int r = golem.getRadius();
+        int vy = Math.max(verticalRadius, UpgradeTree.cropVerticalRange(golem.getEffectiveB()));
+        for (int attempt = 0; attempt < 8; attempt++) {
+            int bx = golem.getX() + random.nextInt(r * 2 + 1) - r;
+            int bz = golem.getZ() + random.nextInt(r * 2 + 1) - r;
+            int by = golem.getY() + random.nextInt(vy * 2 + 1) - vy;
+            Block target = world.getBlockAt(bx, by, bz);
+            if (target.getType() != sproutMat) continue;
+
+            Location center = target.getLocation().add(0.5, 0.5, 0.5);
+            faceTarget(entity, center, true);
+            if (entity instanceof CopperGolem cg) {
+                cg.setGolemState(CopperGolem.State.GETTING_ITEM);
+                if (cg.getEquipment() != null) {
+                    cg.getEquipment().setItemInMainHand(new ItemStack(Material.BONE_MEAL));
+                }
+            }
+            if (sproutMat == Material.BAMBOO_SAPLING) {
+                target.setType(Material.BAMBOO, false);
+                onBlockChanged(target, false);
+            } else if (target.getBlockData() instanceof Ageable ageable && ageable.getAge() < ageable.getMaximumAge()) {
+                ageable.setAge(ageable.getAge() + 1);
+                target.setBlockData(ageable, false);
+            }
+            world.playSound(center, Sound.ITEM_BONE_MEAL_USE, 0.35f, 1.1f);
+            world.spawnParticle(Particle.HAPPY_VILLAGER, center, 8, 0.3, 0.25, 0.3, 0.05);
+            return true;
+        }
+        return false;
+    }
+
     public void persist(GolemData golem) {
         updateDisplay(golem);
         repository.saveAsync(golem);
@@ -708,8 +771,11 @@ public final class GolemManager {
                     continue;
                 }
 
-                // Idle visual cue when no valid crops
+                // Idle visual cue when no valid crops (or nurture sprouts/stems for Bamboo, Melon, Pumpkin)
                 if (golem.getValidTiles() <= 0) {
+                    if (tryNurtureSproutOrStem(golem, entity, world)) {
+                        continue;
+                    }
                     world.spawnParticle(Particle.SMOKE, golemLoc.getX(), golemLoc.getY() + 1.0, golemLoc.getZ(), 3, 0.15, 0.1, 0.15, 0.01);
                     continue;
                 }

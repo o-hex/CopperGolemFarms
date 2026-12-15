@@ -16,6 +16,9 @@ internal-buffer-slots: 9
 # Rare drop chance (0.005 = 0.5%) for Prime Seeds on manual mature crop break
 prime-seed-drop-chance: 0.005
 
+# Maximum number of placed Copper Golems per player (bypass: coppergolems.bypass.limit)
+max-golems-per-player: 20
+
 # Base items produced per second per valid crop tile in the plot
 crops:
   WHEAT:

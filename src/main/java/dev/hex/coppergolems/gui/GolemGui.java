@@ -621,7 +621,7 @@ public final class GolemGui {
                 Long lastClick = pendingRecycleConfirm.get(player.getUniqueId());
                 if (lastClick == null || now - lastClick > 5000L) {
                     pendingRecycleConfirm.put(player.getUniqueId(), now);
-                    player.sendMessage(Component.text("Shift-Click Pick Up again within 5s to RECYCLE this Golem (resets to 0-0-0, refunds 75% Shards).", TextColor.fromHexString("#FF8C42")));
+                    messages.send(player, "golem.recycle-confirm");
                     player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.8f);
                     return;
                 }
@@ -630,8 +630,10 @@ public final class GolemGui {
                 long refunded = golemManager.recycleGolem(player, golem);
                 if (refunded > 0) {
                     shardManager.addShards(player.getUniqueId(), refunded);
+                    messages.send(player, "golem.recycle-success-refund", Map.of("shards", String.valueOf(refunded)));
+                } else {
+                    messages.send(player, "golem.recycle-success");
                 }
-                player.sendMessage(Component.text("Recycled Golem! Returned a fresh base Golem" + (refunded > 0 ? " and refunded " + refunded + " Copper Shards." : "."), TextColor.fromHexString("#A6E3A1")));
                 player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.7f, 1.2f);
                 return;
             }
@@ -767,10 +769,12 @@ public final class GolemGui {
                 golemManager.persist(golem);
                 if (depositedSoFar < cropCost) {
                     player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.2f);
-                    player.sendMessage(Component.text(
-                            "Deposited +" + String.format("%,d", taken) + " " + TextUtil.formatCropName(cropType)
-                                    + " (" + String.format("%,d", depositedSoFar) + " / " + String.format("%,d", cropCost) + ")",
-                            TextColor.fromHexString("#F6C177")));
+                    messages.send(player, "golem.deposit-progress", Map.of(
+                            "added", String.format("%,d", taken),
+                            "crop", TextUtil.formatCropName(cropType),
+                            "deposited", String.format("%,d", depositedSoFar),
+                            "cost", String.format("%,d", cropCost)
+                    ));
                     open(player, golem);
                     return;
                 }

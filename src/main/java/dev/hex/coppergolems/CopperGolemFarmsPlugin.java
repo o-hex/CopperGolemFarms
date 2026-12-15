@@ -115,6 +115,7 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
             getLogger().info("Registered PlaceholderAPI expansion (%golem_*%).");
         }
 
+        golemManager.setMaxGolemsPerPlayer(getConfig().getInt("max-golems-per-player", 20));
         getLogger().info("CopperGolemFarms enabled!");
     }
 
@@ -134,6 +135,7 @@ public final class CopperGolemFarmsPlugin extends JavaPlugin {
         chestManager.updateSettings(internalBufferSlots, trickleTicks);
         plotScanner.updateSettings(verticalRadius, debounceMs, readCropBaseRates());
         golemManager.updateSettings(defaultRadius, verticalRadius);
+        golemManager.setMaxGolemsPerPlayer(getConfig().getInt("max-golems-per-player", 20));
         golemManager.refreshAllDisplays();
     }
 
